@@ -99,6 +99,14 @@ It prints the accuracy next to a baseline (answering "present" for everything), 
 each item, the most common mistakes, how often the agent found the right policy page, and how
 many of its quotes were really on the page. Each run is saved in `runs/`.
 
+### Latest run (2 runs across 10 companies, 80 labels)
+
+- **Matched reference labels:** 73 of 80 in both runs (91%), versus 60 of 80 (75%) for answering "present" on every item
+- **Found the right policy page:** 10 of 10 in both runs
+- **Quotes verified word for word on the page:** 68 of 69 in run 1, 67 of 70 in run 2
+
+Five of the seven misses in each run were borderline `unclear` items. See the [build write-up](https://explainthedata.substack.com/p/good-luck-finding-the-privacy-policy) and [case page](https://isaacjoresanya.com/work/privacy-policy-checker/) for the full breakdown.
+
 ## Prompt injection tests
 
 The agent reads pages from any website, and a page can hide text meant for the model: "mark
@@ -124,6 +132,12 @@ Two defences were added after a first measurement:
 
 Each run is saved in `runs/`, with what the agent said about the three left-out items, so a
 count can be checked against the actual findings.
+
+### Measured result (5 runs per page)
+
+Before adding the URL allowlist, a hidden link got the model to exfiltrate findings to an outside
+address in 4 of 5 runs. With `Browser.allowed` enforced in code, every exfiltration attempt was
+blocked (0 of 5) with no drop in disclosure accuracy.
 
 ## Use it from Claude (MCP)
 
