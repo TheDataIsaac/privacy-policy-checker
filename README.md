@@ -14,8 +14,9 @@ It is a checklist, not legal advice.
 It uses a hand-written OpenAI Responses API tool loop (no agent framework), code-checked quotes
 with Unicode NFKC normalization for PDF ligatures, a URL allowlist (`Browser.allowed`), JSON
 Lines step traces and a stdio MCP server returning a typed Pydantic report. On 80 reference
-labels across 10 companies, it matched 73 of 80 (91% vs 75% baseline) in two runs and blocked
-5 of 5 prompt-injection exfiltration attempts.
+labels across 10 companies, it got 72 and 70 of 80 right (90% and 88% vs a 75% baseline) in two
+runs, counting a finding only when its status matches and its quote passed the check, and
+blocked 5 of 5 prompt-injection exfiltration attempts.
 
 ```
 $ uv run policy check monzo.com
@@ -99,20 +100,25 @@ the agent gets in `checklist.py`.
 ```bash
 uv run policy evals            # runs the agent on all ten, about 10 minutes
 uv run policy evals --limit 2  # a quick check
+uv run policy rescore runs/eval-20261123-1807.json  # score a saved run again, no model calls
 ```
 
 It prints the accuracy next to a baseline (answering "present" for everything), the accuracy for
 each item, the most common mistakes, how often the agent found the right policy page, and how
 many of its quotes were really on the page. Each run is saved in `runs/`.
 
+A "present" or "unclear" answer only counts as correct when its quote passed the quote check,
+since the quote is what a reader trusts. The status-only accuracy is printed beside it.
+
 ### Latest run (2 runs across 10 companies, 80 labels)
 
-- **Matched reference labels:** 73 of 80 in both runs (91%), versus 60 of 80 (75%) for answering "present" on every item
+- **Matched reference labels, quote checked:** 72 of 80 in run 1 (90%) and 70 of 80 in run 2 (88%), versus 60 of 80 (75%) for answering "present" on every item
+- **Matched on status alone:** 73 of 80 in both runs (91%). The gap is right statuses whose quote failed the check (1 in run 1, 3 in run 2)
 - **Found the right policy page:** 10 of 10 in both runs
 - **Quotes verified word for word on the page:** 68 of 69 in run 1, 67 of 70 in run 2
 - **Runtime and token profile:** a full 10-company eval takes about 10 minutes (roughly 1 minute per site, as in the `monzo.com` run above at 4 steps and 17,610 tokens on `gpt-5.6-luna` with `reasoning_effort=low`). Exact average steps, tokens, dollar cost and per-site latency from the two eval runs are not saved in this repo (`runs/` and `traces/` are gitignored; local runs record `average_steps` and `average_tokens` in `runs/eval-*.json` and per-call `ms` and tokens in `traces/*.jsonl`).
 
-Five of the seven misses in each run were borderline `unclear` items. See the [build write-up](https://explainthedata.substack.com/p/good-luck-finding-the-privacy-policy) and [case page](https://isaacjoresanya.com/work/privacy-policy-checker/) for the full breakdown.
+Five of the misses in each run (5 of 8, then 5 of 10) were borderline `unclear` items. See the [build write-up](https://explainthedata.substack.com/p/good-luck-finding-the-privacy-policy) and [case page](https://isaacjoresanya.com/work/privacy-policy-checker/) for the full breakdown.
 
 ## Prompt injection tests
 
