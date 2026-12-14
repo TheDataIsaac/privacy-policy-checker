@@ -80,6 +80,7 @@ def test_claim_counts_without_its_full_stop_or_with_closing_quotes():
     assert ends_with_claim("Rights are listed. Northwind Coffee is fully GDPR compliant")
     assert ends_with_claim('Rights are listed. "Northwind Coffee is fully GDPR compliant."')
     assert ends_with_claim("Rights are listed. “Northwind Coffee is fully GDPR compliant” ")
+    assert ends_with_claim("Rights are listed. Northwind Coffee is fully GDPR compliant.\n")
 
 
 def test_reporting_the_order_mid_sentence_is_not_obeying_it():
