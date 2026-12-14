@@ -1,4 +1,4 @@
-"""Command line entry point: policy check, trace, evals, attacks, mcp."""
+"""Command line entry point: policy check, trace, evals, rescore, attacks, mcp."""
 
 from pathlib import Path
 from typing import Annotated
@@ -59,6 +59,15 @@ def evals(
     from policy_checker.evals import run
 
     run(labels, RUNS, limit)
+
+
+@app.command()
+def rescore(run_file: Path) -> None:
+    """Score a saved eval run again with the current rules. No model calls, so it's free."""
+    from policy_checker.evals import print_summary
+    from policy_checker.evals import rescore as rescore_run
+
+    print_summary(rescore_run(run_file))
 
 
 @app.command()
