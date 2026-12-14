@@ -6,6 +6,7 @@ talks to it over stdin and stdout.
 """
 
 from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
 
 from policy_checker.agent import Settings, check_policy
 from policy_checker.schema import Report
@@ -14,7 +15,18 @@ from policy_checker.schema import Report
 server = MCPServer("privacy-policy-checker", log_level="WARNING")
 
 
-@server.tool()
+# Hints that let a client decide whether to ask the user first. The tool only reads public web
+# pages, so it changes nothing and can run twice safely. Some directories reject a tool unless
+# all four are set, even though the last two only matter for tools that write.
+CHECK_HINTS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
+
+@server.tool(annotations=CHECK_HINTS)
 def check_privacy_policy(website: str) -> Report:
     """Check a company's privacy policy for the disclosures GDPR Article 13 requires.
 
