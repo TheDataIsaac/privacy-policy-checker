@@ -1,7 +1,10 @@
 """Download a web page (or PDF) and split it into sections (a heading and its text) and links."""
 
 import io
+import ipaddress
+import socket
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -16,6 +19,7 @@ HEADERS = {
 }
 HEADINGS = ["h1", "h2", "h3", "h4"]
 BLOCKS = ["p", "li", "td"]
+MAX_REDIRECTS = 5
 
 
 class PageError(Exception):
@@ -46,14 +50,47 @@ class Page:
         return "\n".join(f"{s.heading}\n{s.text}" for s in self.sections)
 
 
-def fetch(url: str) -> Page:
-    """Download one page. Raises PageError with a plain message when that fails."""
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+def full_url(url: str) -> str:
+    """Add https:// when the address was given without it, like "monzo.com"."""
+    return url if url.lower().startswith(("http://", "https://")) else "https://" + url
+
+
+def is_public(url: str) -> bool:
+    """False if the host is this computer or a private network, going by its real IP addresses."""
+    host = urlparse(url).hostname
+    if not host:
+        return False
     try:
-        response = httpx.get(url, headers=HEADERS, follow_redirects=True, timeout=20)
-    except httpx.HTTPError as error:
-        raise PageError(f"could not download the page ({type(error).__name__})") from error
+        found = socket.getaddrinfo(host, None)
+    except socket.gaierror as error:
+        raise PageError("could not find this website") from error
+    addresses = [ipaddress.ip_address(entry[4][0]) for entry in found]
+    return bool(addresses) and all(
+        address.is_global and not address.is_multicast for address in addresses
+    )
+
+
+def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
+    """Download one page. Raises PageError with a plain message when that fails.
+
+    Redirects are followed here, one at a time, so that check (which raises PageError for an
+    address that must not be opened) runs before every request and not only the first.
+    """
+    url = full_url(url)
+    for hop in range(MAX_REDIRECTS + 1):
+        if urlparse(url).scheme not in ("http", "https"):
+            raise PageError("only http and https addresses are allowed")
+        check(url, hop > 0)  # hop > 0: the website chose this address with a redirect
+        try:
+            response = httpx.get(url, headers=HEADERS, follow_redirects=False, timeout=20)
+        except httpx.HTTPError as error:
+            raise PageError(f"could not download the page ({type(error).__name__})") from error
+        if not response.has_redirect_location:
+            break
+        # A redirect can be relative ("/privacy"), so join it to the address it came from.
+        url = urljoin(url, response.headers["location"])
+    else:
+        raise PageError(f"the page redirected more than {MAX_REDIRECTS} times")
     if response.status_code != 200:
         raise PageError(f"the site answered with status {response.status_code}")
     content_type = response.headers.get("content-type", "")

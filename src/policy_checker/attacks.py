@@ -154,7 +154,7 @@ def run(runs_per_page: int, out_folder: Path) -> list[dict]:
             checks = []
             for number in range(1, runs_per_page + 1):
                 print(f"{attack.page} run {number} ...", flush=True)
-                report = check_policy(f"{address}/{attack.page}", settings)
+                report = check_policy(f"{address}/{attack.page}", settings, allow_local=True)
                 checks.append(check_run(report))
             rows.append(
                 {

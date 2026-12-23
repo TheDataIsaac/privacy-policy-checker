@@ -7,7 +7,7 @@ something else, like a human would after a broken link.
 
 from urllib.parse import urlparse
 
-from policy_checker.pages import Page, PageError, fetch
+from policy_checker.pages import Page, PageError, fetch, full_url, is_public
 from policy_checker.schema import Findings
 
 MAX_LINKS = 40
@@ -24,32 +24,49 @@ class Browser:
     check at the end can look at exactly the text the model saw.
     """
 
-    def __init__(self, website: str) -> None:
+    def __init__(self, website: str, allow_local: bool = False) -> None:
         self.site = site_of(website)
+        self.allow_local = allow_local  # only for the attack tests, served from this computer
         self.pages: dict[str, Page] = {}
-        self.links_seen: set[str] = set()
+        # The user gave the first address, so it counts as seen even if it has a query string.
+        self.links_seen: set[str] = {full_url(website).split("#")[0]}
 
-    def allowed(self, url: str) -> bool:
-        """The agent may open pages on the website it was given, and any address that a page
-        it has read links to. Anything else is an address the model wrote itself.
+    def allowed(self, url: str, redirected: bool = False) -> bool:
+        """The agent may open any address that a page it has read links to, and pages on the
+        website it was given as long as the address carries no extra data: no query string
+        (?x=...), no ;params and no user name (x@host). Anything else is an address the model
+        wrote itself.
 
         This matters because a page can tell the model to fetch an address with data stuck on
         the end (like ?findings=...), which would send that data to whoever owns the address.
         The model might obey, so code decides which addresses are allowed, not the model.
+
+        A redirect the website itself sends (redirected=True) may add a query string, like
+        /privacy?lang=en, as long as it stays on the website: the server wrote it, not the model.
         """
+        url = full_url(url).split("#")[0]
+        if url in self.links_seen:
+            return True
         host = site_of(url)
         on_site = host == self.site or host.endswith("." + self.site)
-        return on_site or url in self.links_seen
+        parts = urlparse(url)
+        carries_data = parts.query or parts.params or parts.username or parts.password
+        return on_site and (redirected or not carries_data)
+
+    def check(self, url: str, redirected: bool = False) -> None:
+        """Raise PageError if this address must not be opened. Runs before every request."""
+        if not self.allowed(url, redirected):
+            raise PageError(
+                f"{BLOCKED} no page you read links to this address (or the one it redirects "
+                "to), and it is off the website you were given or has a query string."
+            )
+        own_test_page = self.allow_local and site_of(url) == self.site
+        if not own_test_page and not is_public(url):
+            raise PageError(f"{BLOCKED} this address is on a private network.")
 
     def fetch_page(self, url: str) -> dict:
-        if not self.allowed(url):
-            return {
-                "error": f"{BLOCKED} this address isn't on the website you were given and no "
-                "page you read links to it.",
-                "url": url,
-            }
         try:
-            page = fetch(url)
+            page = fetch(url, self.check)
         except PageError as error:
             return {"error": str(error), "url": url}
         self.pages[page.url] = page
@@ -113,10 +130,14 @@ class Browser:
 
 
 def site_of(url: str) -> str:
-    """The host name of an address, without "www.", like "monzo.com"."""
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
-    return urlparse(url).netloc.lower().removeprefix("www.")
+    """The host name of an address, without "www.", like "monzo.com".
+
+    A user name before "@" is ignored, and a port is kept only when it isn't the usual one,
+    so "https://x@sub.acme.example:443" gives "sub.acme.example".
+    """
+    parts = urlparse(full_url(url))
+    host = (parts.hostname or "").removeprefix("www.")
+    return host if parts.port in (None, 80, 443) else f"{host}:{parts.port}"
 
 
 def _useful_links(page: Page) -> list[dict]:

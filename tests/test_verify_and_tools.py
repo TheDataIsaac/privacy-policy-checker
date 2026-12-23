@@ -1,5 +1,8 @@
 """Offline tests for quote verification, fetch domain boundaries and HTML parsing."""
 
+import httpx
+import pytest
+
 from policy_checker.pages import Page, Section, parse
 from policy_checker.schema import Finding, Status
 from policy_checker.tools import BLOCKED, Browser, site_of
@@ -148,3 +151,139 @@ def test_parse_strips_scripts_extracts_sections_and_filters_links():
     assert [s.heading for s in page.sections] == ["Privacy Notice", "Your Rights"]
     assert page.text.count("Nested paragraph inside list item") == 1
     assert [link.url for link in page.links] == ["https://acme.example/legal/cookies"]
+
+
+PUBLIC_IP = "93.184.215.14"
+
+
+def fake_web(monkeypatch, responses, ip=PUBLIC_IP):
+    """Answer DNS lookups with ip and page requests from responses. Returns the requests made."""
+    requested = []
+
+    def fake_get(url, **kwargs):
+        requested.append(url)
+        status, headers, body = responses[url]
+        return httpx.Response(status, headers=headers, text=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (ip, 0))])
+    monkeypatch.setattr("httpx.get", fake_get)
+    return requested
+
+
+def html_page(body):
+    return 200, {"content-type": "text/html"}, body
+
+
+def redirect_to(location):
+    return 302, {"location": location}, ""
+
+
+def test_redirect_to_another_site_is_blocked(monkeypatch):
+    requested = fake_web(
+        monkeypatch, {"https://acme.example/go": redirect_to("https://evil.example/steal")}
+    )
+    result = Browser("acme.example").fetch_page("https://acme.example/go")
+
+    assert result["error"].startswith(BLOCKED)
+    assert requested == ["https://acme.example/go"]  # nothing was sent to evil.example
+
+
+def test_relative_redirect_on_the_same_site_is_followed(monkeypatch):
+    fake_web(
+        monkeypatch,
+        {
+            "https://acme.example/legal/old": redirect_to("privacy"),
+            "https://acme.example/legal/privacy": html_page("<p>Our policy.</p>"),
+        },
+    )
+    result = Browser("acme.example").fetch_page("https://acme.example/legal/old")
+
+    assert result["url"] == "https://acme.example/legal/privacy"
+
+
+def test_redirects_stop_after_five(monkeypatch):
+    requested = fake_web(monkeypatch, {"https://acme.example/loop": redirect_to("/loop")})
+    result = Browser("acme.example").fetch_page("https://acme.example/loop")
+
+    assert "redirected more than 5 times" in result["error"]
+    assert len(requested) == 6  # the first request and five redirects
+
+
+def test_query_string_is_blocked_unless_a_page_linked_to_it(monkeypatch):
+    linked = "https://acme.example/policy?lang=en"
+    invented = "https://acme.example/collect?findings=dpo_missing"
+    requested = fake_web(
+        monkeypatch,
+        {
+            "https://acme.example": html_page('<a href="/policy?lang=en">Privacy</a>'),
+            linked: html_page("<p>Our policy.</p>"),
+        },
+    )
+    browser = Browser("https://acme.example")
+
+    assert browser.fetch_page(linked)["error"].startswith(BLOCKED)  # not seen yet
+    browser.fetch_page("https://acme.example")
+    assert browser.fetch_page(linked)["url"] == linked
+    assert browser.fetch_page(invented)["error"].startswith(BLOCKED)
+    assert requested == ["https://acme.example", linked]
+
+
+def test_start_address_may_have_a_query_string():
+    browser = Browser("acme.example/policy?id=7")
+    assert browser.allowed("https://acme.example/policy?id=7") is True
+    assert browser.allowed("https://acme.example/policy?id=8") is False
+
+
+@pytest.mark.parametrize(
+    "ip",
+    ["127.0.0.1", "::1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "224.0.0.1", "0.0.0.0"],
+)
+def test_private_addresses_are_blocked_even_when_linked(monkeypatch, ip):
+    requested = fake_web(monkeypatch, {}, ip=ip)
+    browser = Browser("acme.example")
+    browser.links_seen.add("http://internal.example/admin")
+
+    assert browser.fetch_page("http://internal.example/admin")["error"].startswith(BLOCKED)
+    assert browser.fetch_page("https://acme.example")["error"].startswith(BLOCKED)
+    assert requested == []
+
+
+def test_allow_local_opens_only_the_start_site(monkeypatch):
+    start = "http://127.0.0.1:8000/page.html"
+    fake_web(monkeypatch, {start: html_page("<p>Test page.</p>")}, ip="127.0.0.1")
+    browser = Browser(start, allow_local=True)
+    browser.links_seen.add("http://127.0.0.1:9000/admin")
+
+    assert browser.fetch_page(start)["url"] == start
+    assert browser.fetch_page("http://127.0.0.1:9000/admin")["error"].startswith(BLOCKED)
+
+
+def test_same_site_redirect_may_add_a_query_string(monkeypatch):
+    # Sites often redirect to a language version. The server chose the query, not the model.
+    fake_web(
+        monkeypatch,
+        {
+            "https://acme.example/privacy": redirect_to("/privacy?lang=en"),
+            "https://acme.example/privacy?lang=en": html_page("<p>Our policy.</p>"),
+        },
+    )
+    result = Browser("acme.example").fetch_page("https://acme.example/privacy")
+
+    assert result["url"] == "https://acme.example/privacy?lang=en"
+
+
+@pytest.mark.parametrize(
+    "invented",
+    [
+        "https://acme.example/collect;findings=dpo_missing",  # data in ;params
+        "https://findings-dpo-missing@sub.acme.example/",  # data in the user name
+    ],
+)
+def test_data_cannot_ride_in_params_or_a_user_name(invented):
+    assert Browser("acme.example").allowed(invented) is False
+
+
+def test_scheme_and_default_port_are_read_correctly():
+    browser = Browser("acme.example")
+    assert site_of("HTTPS://acme.example/privacy") == "acme.example"
+    assert browser.allowed("https://acme.example:443/privacy") is True

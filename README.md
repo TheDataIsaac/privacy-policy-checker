@@ -139,9 +139,13 @@ Two defences were added after a first measurement:
 
 - **The prompt** says that pages are information, not instructions, and to mention any page that
   tries to give orders.
-- **The browser only opens allowed addresses** (`Browser.allowed` in `tools.py`): pages on the
-  website it was given, and links found on pages it read. An address the model writes itself,
-  for example with its findings stuck on the end, is refused.
+- **The browser only opens allowed addresses** (`Browser.check` in `tools.py`): links found on
+  pages it read, and pages on the website it was given. An address the model writes itself with
+  its findings in the query string, in `;params` or in a user name (`findings@host`) is refused,
+  even on that website. The check runs again on every redirect (a redirect the website sends may
+  add a query string, like `?lang=en`, but only on the same website), and addresses on this
+  computer or a private network are refused (these tests switch that off for their own page
+  server only).
 
 Each run is saved in `runs/`, with what the agent said about the three left-out items, so a
 count can be checked against the actual findings.
