@@ -17,6 +17,10 @@ LINK_WORDS = ["privacy", "cookie", "data", "gdpr", "rights", "legal", "policy", 
 BLOCKED = "Blocked:"  # how a refused fetch starts, so the trace shows it was refused
 
 
+# Fewer words than this and a page is probably empty or built with JavaScript.
+LOW_TEXT_WORDS = 300
+
+
 class Browser:
     """Runs the page tools and remembers every page it has read.
 
@@ -81,7 +85,7 @@ class Browser:
             "headings": [s.heading for s in page.sections],
             "links": _useful_links(page),
         }
-        if result["words"] < 300:
+        if result["words"] < LOW_TEXT_WORDS:
             result["warning"] = (
                 "Very little text on this page. It may be built with JavaScript, which this "
                 "tool can't run. Try another link, or treat its contents as unknown."

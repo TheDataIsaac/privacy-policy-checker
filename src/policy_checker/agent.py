@@ -15,7 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from policy_checker import checklist, verify
 from policy_checker.schema import Findings, Report
-from policy_checker.tools import TOOLS, Browser
+from policy_checker.tools import LOW_TEXT_WORDS, TOOLS, Browser
 from policy_checker.trace import PREVIEW_CHARS, Tracer, ms_since
 
 
@@ -199,6 +199,7 @@ def read_findings(arguments: str) -> tuple[Findings | None, str]:
 
 
 def finish(website, findings, browser, step, tracer, input_tokens, output_tokens) -> Report:
+    findings = verify.enforce_read_rules(findings, browser.pages, LOW_TEXT_WORDS)
     checked = [verify.check(f, browser.pages) for f in findings.findings]
     tracer.log(
         "run_end",

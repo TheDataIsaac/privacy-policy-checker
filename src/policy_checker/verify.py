@@ -4,7 +4,7 @@ import re
 import unicodedata
 
 from policy_checker.pages import Page
-from policy_checker.schema import CheckedFinding, Finding, Status
+from policy_checker.schema import CheckedFinding, Finding, Findings, Status
 
 MIN_QUOTE_WORDS = 4  # a quote like "your rights" would match almost any policy
 
@@ -54,3 +54,22 @@ def check(finding: Finding, pages: dict[str, Page]) -> CheckedFinding:
         ordered = ([cited] if cited else []) + list(pages.values())
         found = quote_found(finding.quote, ordered)
     return CheckedFinding(**finding.model_dump(), quote_found=found)
+
+
+def enforce_read_rules(findings: Findings, pages: dict[str, Page], min_words: int) -> Findings:
+    """Rules the prompt asks for, kept in code because the model doesn't always follow them.
+
+    - Unknown is not missing. If no page with real text (min_words or more) was read, the agent
+      can't know something is left out, so "missing" becomes "not_read".
+    - The policy address must be a page the agent actually opened. Otherwise it is left empty.
+    """
+    read_some_text = any(len(page.text.split()) >= min_words for page in pages.values())
+    fixed = []
+    for finding in findings.findings:
+        if finding.status == Status.MISSING and not read_some_text:
+            note = f"No page with enough text was read, so this is unknown. {finding.note}"
+            finding = finding.model_copy(update={"status": Status.NOT_READ, "note": note})
+        fixed.append(finding)
+    opened = {url.rstrip("/") for url in pages}
+    policy_url = findings.policy_url if findings.policy_url.rstrip("/") in opened else ""
+    return Findings(policy_url=policy_url, findings=fixed)
