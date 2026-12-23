@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
@@ -18,7 +18,8 @@ HEADERS = {
     "Accept-Language": "en",
 }
 HEADINGS = ["h1", "h2", "h3", "h4"]
-BLOCKS = ["p", "li", "td"]
+# Tags that start a new line of text. Tags inside a sentence, like <a> or <strong>, don't.
+BLOCKS = ["p", "li", "dt", "dd", "td", "th", "div", "section", "article", "blockquote"]
 MAX_REDIRECTS = 5
 
 
@@ -132,7 +133,7 @@ def parse(html: str, url: str) -> Page:
     title = soup.title.get_text(strip=True) if soup.title else ""
     links = _links(soup, url)
 
-    for tag in soup(["script", "style", "noscript", "svg", "template"]):
+    for tag in soup(["title", "script", "style", "noscript", "svg", "template"]):
         tag.decompose()
     return Page(url=url, title=title, sections=_sections(soup), links=links)
 
@@ -150,25 +151,27 @@ def _links(soup: BeautifulSoup, base_url: str) -> list[Link]:
 
 
 def _sections(soup: BeautifulSoup) -> list[Section]:
-    """Walk headings and text blocks in page order. Each heading starts a new section."""
-    sections = [Section(heading="(top of page)", text="")]
-    for element in soup.find_all(HEADINGS + BLOCKS):
-        # A paragraph inside a list item would be counted twice, once on its own and once
-        # inside the list item's text, so blocks nested in other blocks are skipped.
-        if element.name in BLOCKS and element.find_parent(BLOCKS):
-            continue
-        text = element.get_text(" ", strip=True)
-        if not text:
-            continue
-        if element.name in HEADINGS:
-            sections.append(Section(heading=text, text=""))
-        else:
-            sections[-1].text += text + "\n"
+    """Walk the page in order. Each heading starts a new section, and all other text joins it.
 
-    sections = [s for s in sections if s.text or s.heading != "(top of page)"]
-    # Some sites put text straight into <div>s with no paragraphs. Then the walk above finds
-    # almost nothing, so fall back to the whole page as one section.
-    if sum(len(s.text) for s in sections) < 500:
-        body = soup.body or soup
-        sections = [Section(heading="(whole page)", text=body.get_text("\n", strip=True))]
-    return sections
+    The walk visits pieces of text, not a list of allowed tags, so nothing is lost when a site
+    keeps its policy in <div>s or a table header, and nested tags can't count text twice.
+    """
+    sections = [Section(heading="(top of page)", text="")]
+    last_block = None
+    for node in soup.descendants:
+        if node.name in HEADINGS:
+            heading = node.get_text(" ", strip=True)
+            if heading:
+                sections.append(Section(heading=heading, text=""))
+        elif node.name == "br":
+            last_block = None  # the text after a line break goes on a new line
+        # The exact type check skips HTML comments, which are a subclass of NavigableString.
+        elif type(node) is NavigableString and node.strip() and not node.find_parent(HEADINGS):
+            block = node.find_parent(BLOCKS)
+            section = sections[-1]
+            if section.text:
+                same_line = block is not None and block is last_block
+                section.text += " " if same_line else "\n"
+            section.text += node.strip()
+            last_block = block
+    return [s for s in sections if s.text or s.heading != "(top of page)"]

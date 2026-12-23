@@ -113,7 +113,6 @@ def test_browser_allowed_blocks_unlinked_external_and_lookalike_hosts():
 
 
 def test_parse_strips_scripts_extracts_sections_and_filters_links():
-    # Use over 500 characters of body text so _sections keeps headings instead of falling back to "(whole page)".
     body_text = (
         "We collect account registration details, payment history, device identifiers and support "
         "messages so we can run the service, prevent fraud and meet our legal obligations under "
@@ -256,6 +255,40 @@ def test_allow_local_opens_only_the_start_site(monkeypatch):
 
     assert browser.fetch_page(start)["url"] == start
     assert browser.fetch_page("http://127.0.0.1:9000/admin")["error"].startswith(BLOCKED)
+
+
+def test_text_in_div_dd_and_th_lands_in_the_right_section(monkeypatch):
+    filler = "We explain how we handle personal data in plain words. " * 40  # 400 words
+    url = "https://acme.example/privacy"
+    html = f"""
+    <html><head><title>Acme Privacy</title></head><body>
+      <h1>Privacy Notice</h1><p>{filler}</p>
+      <h2>Retention</h2><div>We delete <strong>account data</strong> after 90 days.</div>
+      <!-- an HTML comment -->
+      <h2>Contact</h2><dl><dt>Data protection officer</dt><dd>dpo@acme.example</dd></dl>
+      <p>{filler}</p>
+      <h2>Transfers</h2>
+      <table><tr><th>Standard Contractual Clauses</th><td>United States</td></tr></table>
+      <p>{filler}</p>
+    </body></html>
+    """
+    fake_web(monkeypatch, {url: html_page(html)})
+    browser = Browser("acme.example")
+    result = browser.fetch_page(url)
+
+    assert result["words"] > 1000
+    assert result["headings"] == ["Privacy Notice", "Retention", "Contact", "Transfers"]
+    assert "HTML comment" not in browser.pages[url].text
+
+    for heading, clause in [
+        ("Retention", "We delete account data after 90 days."),
+        ("Contact", "dpo@acme.example"),
+        ("Transfers", "Standard Contractual Clauses"),
+    ]:
+        assert clause in browser.read_section(url, heading)["text"]
+        hits = browser.search_page(url, [clause])["results"]
+        assert [hit["heading"] for hit in hits] == [heading]
+        assert browser.pages[url].text.count(clause) == 1
 
 
 def test_same_site_redirect_may_add_a_query_string(monkeypatch):
