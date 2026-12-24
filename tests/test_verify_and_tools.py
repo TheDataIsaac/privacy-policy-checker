@@ -542,7 +542,7 @@ def test_inline_tags_in_a_heading_add_no_spaces():
 def browser_with(*sections: Section) -> Browser:
     browser = Browser("acme.example")
     page = Page(url="https://acme.example/privacy", title="Privacy", sections=list(sections))
-    browser.pages[page.url] = page
+    browser.pages[page_key(page.url)] = page
     return browser
 
 
@@ -565,6 +565,15 @@ def test_search_returns_a_match_near_the_start_of_the_section_only_once():
     browser = browser_with(Section("Retention", "Our retention period is 90 days.\nThank you."))
     found = browser.search_page("https://acme.example/privacy", ["retention", "90 days"])
     assert found["matches"] == 1
+
+
+def test_search_finds_a_phrase_that_starts_with_another_wanted_word():
+    # The heading's result stops after 1,000 characters, in the middle of the phrase.
+    text = "x" * 995 + " data protection officer"
+    browser = browser_with(Section("Contact", text))
+    words = ["contact", "data", "data protection officer"]
+    results = browser.search_page("https://acme.example/privacy", words)["results"]
+    assert "data protection officer" in results[-1]["text"]
 
 
 def test_a_long_matching_section_does_not_push_later_sections_out_of_the_results():

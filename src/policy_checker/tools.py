@@ -118,7 +118,9 @@ class Browser:
         page = self.pages.get(page_key(url))
         if page is None:
             return {"error": "Fetch this page with fetch_page first.", "url": url}
-        wanted = [re.escape(w) for w in words if w.strip()]
+        # Longest first, because the search takes the first word that fits: with "data" before
+        # "data protection officer" it would only ever find "data".
+        wanted = [re.escape(w) for w in sorted(words, key=len, reverse=True) if w.strip()]
         if not wanted:
             return {"url": page.url, "matches": 0, "results": []}
         any_word = re.compile("|".join(wanted), re.IGNORECASE)

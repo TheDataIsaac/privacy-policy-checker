@@ -137,7 +137,7 @@ def test_a_tool_call_that_goes_wrong_becomes_an_error_for_the_model(
     assert problem in json.loads(tracer.path.read_text())["error"]  # the trace has it too
 
 
-def test_an_invalid_website_address_gets_a_clear_message(monkeypatch, tmp_path):
+def test_an_invalid_website_address_gets_a_clear_message(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
     bad = "https://acme.example:99999"
 
