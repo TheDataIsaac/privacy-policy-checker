@@ -6,6 +6,7 @@ a trace with `policy trace <file>`.
 
 import json
 import re
+import secrets
 import time
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,8 @@ class Tracer:
         folder.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         name = re.sub(r"[^a-z0-9]+", "-", website.lower()).strip("-")[:40]
-        self.path = folder / f"{stamp}-{name}.jsonl"
+        # The random end keeps two checks of one site in the same second in separate files.
+        self.path = folder / f"{stamp}-{name}-{secrets.token_hex(3)}.jsonl"
 
     def log(self, event: str, **fields) -> None:
         line = {"time": datetime.now().isoformat(timespec="seconds"), "event": event, **fields}

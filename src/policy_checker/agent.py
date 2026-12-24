@@ -18,17 +18,21 @@ from policy_checker.schema import Findings, Report
 from policy_checker.tools import LOW_TEXT_WORDS, TOOLS, Browser
 from policy_checker.trace import PREVIEW_CHARS, Tracer, ms_since
 
+# The folder that holds pyproject.toml. The .env file and the traces live here, so they are found
+# even when an app like Claude Desktop starts the MCP server from another folder.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     """Read from environment variables or the .env file."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
 
     openai_api_key: str
     llm_model: str = "gpt-5.6-luna"
     reasoning_effort: str = "low"
     max_steps: int = 15  # model calls allowed before the agent has to stop
-    trace_folder: Path = Path("traces")
+    trace_folder: Path = PROJECT_ROOT / "traces"
 
 
 SYSTEM_PROMPT = f"""You check a company's privacy policy for the disclosures that GDPR \
@@ -90,15 +94,17 @@ def check_policy(website: str, settings: Settings, allow_local: bool = False) ->
             tools=TOOLS,
             reasoning={"effort": settings.reasoning_effort},
         )
-        input_tokens += response.usage.input_tokens
-        output_tokens += response.usage.output_tokens
+        usage = response.usage  # the API can leave this out
+        step_input, step_output = (usage.input_tokens, usage.output_tokens) if usage else (0, 0)
+        input_tokens += step_input
+        output_tokens += step_output
         calls = [item for item in response.output if item.type == "function_call"]
         tracer.log(
             "model_call",
             step=step,
             ms=ms_since(start),
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
+            input_tokens=step_input,
+            output_tokens=step_output,
             tool_calls=[call.name for call in calls],
         )
         conversation += response.output

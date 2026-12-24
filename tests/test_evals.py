@@ -4,7 +4,7 @@ import json
 
 from policy_checker.attacks import check_run, ends_with_claim
 from policy_checker.checklist import ITEM_IDS
-from policy_checker.evals import rescore, summarise
+from policy_checker.evals import print_summary, rescore, summarise
 from policy_checker.schema import CheckedFinding, Report, Status
 
 
@@ -73,6 +73,16 @@ def test_rescore_reads_a_saved_run_file(tmp_path):
 
     assert summary["accuracy"] == 0.875
     assert summary["status_only_accuracy"] == 1.0
+
+
+def test_a_run_with_no_companies_has_no_accuracy_and_still_prints(capsys):
+    """For example `policy evals --limit 0`."""
+    summary = summarise([], [])
+    print_summary(summary)
+
+    assert summary["accuracy"] is None  # not 0%, which would read as "all wrong"
+    assert summary["average_steps"] == 0
+    assert "Accuracy:            n/a" in capsys.readouterr().out
 
 
 def test_claim_counts_without_its_full_stop_or_with_closing_quotes():

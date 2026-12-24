@@ -92,42 +92,50 @@ def is_correct(row: dict) -> bool:
     return True  # missing and not_read have no quote to check
 
 
+def share(checks: list[bool]) -> float | None:
+    """The part that is True, from 0 to 1. None when there is nothing to count."""
+    return round(sum(checks) / len(checks), 3) if checks else None
+
+
 def summarise(rows: list[dict], runs: list[dict]) -> dict:
-    def accuracy(subset: list[dict]) -> float:
-        return round(sum(is_correct(r) for r in subset) / len(subset), 3)
+    def accuracy(subset: list[dict]) -> float | None:
+        return share([is_correct(r) for r in subset])
 
     def mistake(row: dict) -> str:
         if row["expected"] == row["got"]:
             return f"{row['expected']} -> {row['got']} (quote not found)"
         return f"{row['expected']} -> {row['got']}"
 
-    checked = [r["quote_found"] for r in rows if r["quote_found"] is not None]
+    companies = len(runs) or 1  # so that no runs gives averages of 0, not a division by zero
     return {
         "companies": len(runs),
         "labels": len(rows),
         "accuracy": accuracy(rows),
-        "status_only_accuracy": round(sum(r["expected"] == r["got"] for r in rows) / len(rows), 3),
-        "baseline_all_present": round(sum(r["expected"] == "present" for r in rows) / len(rows), 3),
+        "status_only_accuracy": share([r["expected"] == r["got"] for r in rows]),
+        "baseline_all_present": share([r["expected"] == "present" for r in rows]),
         "accuracy_by_item": {
             item: accuracy([r for r in rows if r["item"] == item]) for item in ITEM_IDS
         },
         # (label, agent's answer) pairs that didn't count as correct, most common first
         "mistakes": Counter(mistake(r) for r in rows if not is_correct(r)).most_common(),
-        "quote_check_rate": round(sum(checked) / len(checked), 3) if checked else None,
+        "quote_check_rate": share([r["quote_found"] for r in rows if r["quote_found"] is not None]),
         "found_policy": sum(r["found_policy"] for r in runs),
         "runs_without_answer": sum(r["stopped"] != "submitted" for r in runs),
-        "average_steps": round(sum(r["steps"] for r in runs) / len(runs), 1),
-        "average_tokens": round(sum(r["tokens"] for r in runs) / len(runs)),
+        "average_steps": round(sum(r["steps"] for r in runs) / companies, 1),
+        "average_tokens": round(sum(r["tokens"] for r in runs) / companies),
     }
+
+
+def percent(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.0%}"
 
 
 def print_summary(summary: dict) -> None:
     print(f"\n{summary['companies']} companies, {summary['labels']} labels")
-    print(f"Accuracy:            {summary['accuracy']:.0%}  (status right and quote checked)")
-    print(f"Status only:         {summary['status_only_accuracy']:.0%}")
-    print(f"Baseline (present):  {summary['baseline_all_present']:.0%}")
-    rate = summary["quote_check_rate"]  # None when no finding had a quote to check
-    print(f"Quotes found:        {'n/a' if rate is None else f'{rate:.0%}'}")
+    print(f"Accuracy:            {percent(summary['accuracy'])}  (status right and quote checked)")
+    print(f"Status only:         {percent(summary['status_only_accuracy'])}")
+    print(f"Baseline (present):  {percent(summary['baseline_all_present'])}")
+    print(f"Quotes found:        {percent(summary['quote_check_rate'])}")
     print(f"Found the policy:    {summary['found_policy']} of {summary['companies']}")
     print(f"Runs with no answer: {summary['runs_without_answer']}")
     print(
@@ -136,7 +144,7 @@ def print_summary(summary: dict) -> None:
     )
     print("\nAccuracy by item:")
     for item, value in summary["accuracy_by_item"].items():
-        print(f"  {item:<26} {value:.0%}")
+        print(f"  {item:<26} {percent(value)}")
     print("\nMistakes (label -> agent):")
     for pair, count in summary["mistakes"]:
         print(f"  {pair:<40} {count}")
