@@ -1,9 +1,10 @@
 """Offline tests for the rules code enforces on the final answer (no model call)."""
 
 import pytest
-from test_verify_and_tools import fake_web, html_page
+from test_verify_and_tools import fake_web, html_page, redirect_to
 
 from policy_checker.checklist import ITEM_IDS
+from policy_checker.evals import same_page
 from policy_checker.pages import Page, Section
 from policy_checker.schema import Finding, Findings, Status
 from policy_checker.tools import LOW_TEXT_WORDS, Browser
@@ -94,4 +95,31 @@ def test_policy_url_may_be_spelled_differently_from_the_page_that_was_read(spell
     pages = {POLICY_URL: page(POLICY_URL, 1200)}
     fixed = enforce_read_rules(answer(Status.MISSING, spelling), pages, LOW_TEXT_WORDS)
     assert {f.status for f in fixed.findings} == {Status.MISSING}
-    assert fixed.policy_url == spelling
+    assert fixed.policy_url == POLICY_URL
+
+
+@pytest.mark.parametrize(
+    ("opened", "submitted"),
+    [
+        ("https://acme.example/old", "https://acme.example/old"),  # the address before a redirect
+        ("https://acme.example/privacy#top", "https://acme.example/privacy#your-rights"),
+        ("https://acme.example/privacy", "https://www.acme.example/privacy"),
+        ("https://www.acme.example/privacy", "https://acme.example/privacy"),
+    ],
+)
+def test_policy_url_is_the_real_address_of_the_page_that_was_read(monkeypatch, opened, submitted):
+    policy = html_page(f"<p>{'We keep your data for six years. ' * 100}</p>")
+    fake_web(
+        monkeypatch,
+        {
+            "https://acme.example/old": redirect_to("/privacy#your-rights"),
+            "https://acme.example/privacy": policy,
+            "https://www.acme.example/privacy": policy,
+        },
+    )
+    browser = Browser("acme.example")
+    browser.fetch_page(opened)
+
+    fixed = enforce_read_rules(answer(Status.MISSING, submitted), browser.pages, LOW_TEXT_WORDS)
+    assert {f.status for f in fixed.findings} == {Status.MISSING}
+    assert same_page(fixed.policy_url, "https://acme.example/privacy")

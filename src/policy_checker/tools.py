@@ -8,7 +8,7 @@ something else, like a human would after a broken link.
 import re
 from urllib.parse import urlparse
 
-from policy_checker.pages import Page, PageError, fetch, full_url, is_public, page_key
+from policy_checker.pages import Page, PageError, fetch, full_url, is_public, page_key, site_of
 from policy_checker.schema import Findings
 
 MAX_LINKS = 40
@@ -145,22 +145,6 @@ class Browser:
                     results = more
         found = hits + more
         return {"url": page.url, "matches": len(found), "results": found[:MAX_SEARCH_HITS]}
-
-
-def site_of(url: str) -> str:
-    """The host name of an address, without "www.", like "monzo.com".
-
-    A user name before "@" is ignored, and a port is kept only when it isn't the usual one,
-    so "https://x@sub.acme.example:443" gives "sub.acme.example". A malformed address, like one
-    with port 99999, gives "", which is never on any site.
-    """
-    try:
-        parts = urlparse(full_url(url))
-        port = parts.port
-    except ValueError:
-        return ""
-    host = (parts.hostname or "").removeprefix("www.")
-    return host if port in (None, 80, 443) else f"{host}:{port}"
 
 
 def on_site(url: str, site: str) -> bool:

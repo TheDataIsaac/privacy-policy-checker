@@ -7,7 +7,7 @@ import socket
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup, NavigableString
@@ -60,16 +60,36 @@ def full_url(url: str) -> str:
     return url if url.lower().startswith(("http://", "https://")) else "https://" + url
 
 
-def page_key(url: str) -> str:
-    """One spelling per page, so "Monzo.com/privacy/#top" finds "https://monzo.com/privacy".
+def site_of(url: str) -> str:
+    """The host name of an address, without "www.", like "monzo.com".
 
-    Only the scheme and host ignore capitals: /Privacy and /privacy can be different pages. It
-    splits the address by hand because urlparse raises an error on some malformed ones, and the
-    model can write anything.
+    A user name before "@" is ignored, and a port is kept only when it isn't the usual one,
+    so "https://x@sub.acme.example:443" gives "sub.acme.example". A malformed address, like one
+    with port 99999, gives "", which is never on any site.
     """
-    scheme, _, rest = full_url(url.strip()).split("#")[0].partition("://")
-    host, slash, path = rest.partition("/")
-    return f"{scheme.lower()}://{host.lower()}{slash}{path}".rstrip("/")
+    try:
+        parts = urlparse(full_url(url))
+        port = parts.port
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").removeprefix("www.")
+    return host if port in (None, 80, 443) else f"{host}:{port}"
+
+
+def page_key(url: str) -> str:
+    """One spelling per page, so "www.Monzo.com/privacy/#top" finds "https://monzo.com/privacy".
+
+    http or https, "www.", the usual port, a trailing slash and capitals in the host make no
+    difference. The path and query keep their capitals: /Privacy and /privacy can be different
+    pages. This is only for finding a page already read, never for deciding what may be opened.
+    """
+    url = full_url(url.strip())
+    site = site_of(url)
+    if not site:
+        return url  # malformed, so no page was ever read there
+    parts = urlsplit(url)
+    query = f"?{parts.query}" if parts.query else ""
+    return f"https://{site}{parts.path.rstrip('/')}{query}"
 
 
 def link_address(page_url: str, href: str) -> str | None:
@@ -106,7 +126,7 @@ def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
     Redirects are followed here, one at a time, so that check (which raises PageError for an
     address that must not be opened) runs before every request and not only the first.
     """
-    url = full_url(url)
+    url = full_url(url).split("#")[0]
     for hop in range(MAX_REDIRECTS + 1):
         check(url, hop > 0)  # hop > 0: the website chose this address with a redirect
         try:

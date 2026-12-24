@@ -60,11 +60,13 @@ def check(finding: Finding, pages: dict[str, Page]) -> CheckedFinding:
 
 def enforce_read_rules(findings: Findings, pages: dict[str, Page], min_words: int) -> Findings:
     """Rules the prompt asks for, kept in code because the model doesn't always follow them.
+    pages is keyed by page_key.
 
     - Unknown is not missing. If the policy page itself wasn't read, or had almost no text (under
       min_words), the agent can't know something is left out, so "missing" becomes "not_read".
       Other pages don't count: a long home page says nothing about what the policy leaves out.
-    - The policy address must be a page the agent actually opened. Otherwise it is left empty.
+    - The policy address must be a page the agent actually opened, and is given as that page's
+      real address (after any redirect). Otherwise it is left empty.
     """
     policy = pages.get(page_key(findings.policy_url))
     read_policy = policy is not None and len(policy.text.split()) >= min_words
@@ -77,4 +79,4 @@ def enforce_read_rules(findings: Findings, pages: dict[str, Page], min_words: in
             )
             finding = finding.model_copy(update={"status": Status.NOT_READ, "note": note})
         fixed.append(finding)
-    return Findings(policy_url=findings.policy_url if policy else "", findings=fixed)
+    return Findings(policy_url=policy.url if policy else "", findings=fixed)

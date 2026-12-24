@@ -14,6 +14,7 @@ from policy_checker.pages import (
     PageError,
     Section,
     is_public,
+    page_key,
     parse,
 )
 from policy_checker.schema import Finding, Status
@@ -395,6 +396,8 @@ def test_own_links_rank_above_lookalikes_and_a_broken_link_is_harmless(monkeypat
         "https://acme.example/privacy",
         "HTTPS://Acme.example/privacy/",
         "acme.example/privacy#top",
+        "http://www.acme.example/privacy",
+        "https://acme.example:443/privacy",
     ],
 )
 def test_a_fetched_page_is_found_however_its_address_is_spelled(monkeypatch, spelling):
@@ -412,6 +415,19 @@ def test_capitals_in_an_address_path_still_matter(monkeypatch):
     browser = Browser("acme.example")
     browser.fetch_page("https://acme.example/Privacy")
     assert "error" in browser.search_page("https://acme.example/privacy", ["text"])
+
+
+def test_page_key_joins_spellings_of_one_page_and_keeps_different_pages_apart():
+    assert page_key("https://Acme.example?lang=EN") == page_key("https://acme.example/?lang=EN")
+    different = [
+        "https://acme.example",
+        "https://acme.example?lang=EN",
+        "https://acme.example?lang=en",
+        "https://help.acme.example",
+        "https://acme.example:8000",
+        "http://[bad",
+    ]
+    assert len({page_key(url) for url in different}) == len(different)
 
 
 # Downloads
