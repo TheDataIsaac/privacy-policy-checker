@@ -6,9 +6,11 @@ talks to it over stdin and stdout.
 """
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from policy_checker.agent import Settings, check_policy
+from policy_checker.pages import PageError
 from policy_checker.schema import Report
 
 # WARNING keeps the log quiet: at INFO it prints a line for every web request.
@@ -36,4 +38,8 @@ def check_privacy_policy(website: str) -> Report:
     legal advice.
     """
     # Returning the Pydantic model (not text) lets the client read the report as typed data.
-    return check_policy(website, Settings())
+    try:
+        return check_policy(website, Settings())
+    except PageError as error:
+        # The address itself is not valid. ToolError sends the message back, so it can be fixed.
+        raise ToolError(str(error)) from error

@@ -22,6 +22,9 @@ HEADINGS = ["h1", "h2", "h3", "h4"]
 # Tags that start a new line of text. Tags inside a sentence, like <a> or <strong>, don't.
 BLOCKS = ["p", "li", "dt", "dd", "td", "th", "div", "section", "article", "blockquote"]
 MAX_REDIRECTS = 5
+# Limits on what one website can make this program hold in memory.
+MAX_PAGE_BYTES = 5_000_000
+MAX_PDF_PAGES = 100
 
 
 class PageError(Exception):
@@ -96,23 +99,37 @@ def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
             raise PageError("only http and https addresses are allowed")
         check(url, hop > 0)  # hop > 0: the website chose this address with a redirect
         try:
-            response = httpx.get(url, headers=HEADERS, follow_redirects=False, timeout=20)
+            # stream() downloads the body only when it is read, so _read can stop at the limit.
+            with httpx.stream(
+                "GET", url, headers=HEADERS, follow_redirects=False, timeout=20
+            ) as response:
+                if not response.has_redirect_location:
+                    return _read(response)
+                # A redirect can be relative ("/privacy"), so join it to the address it came from.
+                url = urljoin(url, response.headers["location"])
         except httpx.HTTPError as error:
             raise PageError(f"could not download the page ({type(error).__name__})") from error
-        if not response.has_redirect_location:
-            break
-        # A redirect can be relative ("/privacy"), so join it to the address it came from.
-        url = urljoin(url, response.headers["location"])
-    else:
-        raise PageError(f"the page redirected more than {MAX_REDIRECTS} times")
+    raise PageError(f"the page redirected more than {MAX_REDIRECTS} times")
+
+
+def _read(response: httpx.Response) -> Page:
+    """Download the body of the final response and parse it."""
     if response.status_code != 200:
         raise PageError(f"the site answered with status {response.status_code}")
-    content_type = response.headers.get("content-type", "")
-    if "pdf" in content_type:
-        return parse_pdf(response.content, str(response.url))
-    if "html" not in content_type:
+    content_type = response.headers.get("content-type", "").lower()
+    if "pdf" not in content_type and "html" not in content_type:
         raise PageError(f"the page is not HTML or PDF ({content_type or 'unknown type'})")
-    return parse(response.text, str(response.url))
+
+    body = b""
+    # iter_bytes unzips as it goes, so a small zipped file that unpacks to gigabytes stops too.
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > MAX_PAGE_BYTES:
+            raise PageError(f"the page is larger than {MAX_PAGE_BYTES // 1_000_000} MB")
+
+    if "pdf" in content_type:
+        return parse_pdf(body, str(response.url))
+    return parse(body.decode(response.encoding or "utf-8", errors="replace"), str(response.url))
 
 
 def parse_pdf(data: bytes, url: str) -> Page:
@@ -121,9 +138,14 @@ def parse_pdf(data: bytes, url: str) -> Page:
     PDF text comes out with a line break at the end of every printed line, which splits phrases
     like "Data Protection / Officer" in two. Joining each page into one paragraph keeps them
     whole for search and for the quote check.
+
+    A PDF over the page limit is refused, not cut short: something on a page that was never read
+    would otherwise be reported as missing.
     """
     try:
         reader = PdfReader(io.BytesIO(data))
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise PageError(f"the PDF has more than {MAX_PDF_PAGES} pages")
         sections = [
             Section(heading=f"PDF page {number}", text=_pdf_text(page))
             for number, page in enumerate(reader.pages, start=1)

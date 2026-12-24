@@ -172,7 +172,8 @@ claude mcp add privacy-policy-checker -- uv run --directory /path/to/privacy-pol
 
 ## Limits
 
-- Pages built with JavaScript can't be read; those items come back as `not_read`.
+- Pages built with JavaScript can't be read; those items come back as `not_read`. The same goes
+  for pages over 5 MB and PDFs over 100 pages.
 - Hidden text still counts. The page reader doesn't know what CSS hides, so text a visitor
   never sees can still change a finding, and its quote passes the check because it really is on
   the page. Dropping hidden text would also drop real policy text in collapsed sections.

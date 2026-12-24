@@ -1,9 +1,13 @@
 """Offline tests for quote verification, fetch domain boundaries and HTML parsing."""
 
+import io
+from contextlib import contextmanager
+
 import httpx
 import pytest
+from pypdf import PdfWriter
 
-from policy_checker.pages import Page, Section, parse
+from policy_checker.pages import MAX_PAGE_BYTES, MAX_PDF_PAGES, Page, PageError, Section, parse
 from policy_checker.schema import Finding, Status
 from policy_checker.tools import BLOCKED, Browser, site_of
 from policy_checker.verify import check, normalise, quote_found
@@ -159,13 +163,15 @@ def fake_web(monkeypatch, responses, ip=PUBLIC_IP):
     """Answer DNS lookups with ip and page requests from responses. Returns the requests made."""
     requested = []
 
-    def fake_get(url, **kwargs):
+    @contextmanager
+    def fake_stream(method, url, **kwargs):
         requested.append(url)
         status, headers, body = responses[url]
-        return httpx.Response(status, headers=headers, text=body, request=httpx.Request("GET", url))
+        request = httpx.Request(method, url)
+        yield httpx.Response(status, headers=headers, content=body, request=request)
 
     monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (ip, 0))])
-    monkeypatch.setattr("httpx.get", fake_get)
+    monkeypatch.setattr("httpx.stream", fake_stream)
     return requested
 
 
@@ -322,6 +328,28 @@ def test_scheme_and_default_port_are_read_correctly():
     assert browser.allowed("https://acme.example:443/privacy") is True
 
 
+def test_a_malformed_address_is_an_error_message_and_not_a_crash():
+    bad = "https://acme.example:99999/privacy"
+    assert site_of(bad) == ""
+    with pytest.raises(PageError, match="not a valid website"):
+        Browser(bad)
+
+    browser = Browser("acme.example")
+    browser.links_seen.add(bad)  # refused even when a page links to it
+    assert "not a valid web address" in browser.fetch_page(bad)["error"]
+
+
+def test_own_links_rank_above_lookalikes_and_a_broken_link_is_harmless(monkeypatch):
+    html = """<a href="https://evilacme.example/privacy">Privacy</a>
+              <a href="https://acme.example:99999/privacy">Privacy</a>
+              <a href="https://help.acme.example/privacy">Privacy</a>"""
+    fake_web(monkeypatch, {"https://acme.example": html_page(html)})
+    links = Browser("acme.example").fetch_page("https://acme.example")["links"]
+
+    assert len(links) == 3
+    assert links[0]["url"] == "https://help.acme.example/privacy"
+
+
 @pytest.mark.parametrize(
     "spelling",
     ["https://acme.example/privacy", "HTTPS://Acme.example/privacy/", "acme.example/privacy#top"],
@@ -341,6 +369,54 @@ def test_capitals_in_an_address_path_still_matter(monkeypatch):
     browser = Browser("acme.example")
     browser.fetch_page("https://acme.example/Privacy")
     assert "error" in browser.search_page("https://acme.example/privacy", ["text"])
+
+
+# Downloads
+
+
+def pdf(pages: int) -> bytes:
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=100, height=100)
+    file = io.BytesIO()
+    writer.write(file)
+    return file.getvalue()
+
+
+def test_content_type_is_read_in_any_case(monkeypatch):
+    fake_web(
+        monkeypatch,
+        {
+            "https://acme.example/html": (200, {"content-type": "TEXT/HTML"}, "<h1>Policy</h1>"),
+            "https://acme.example/pdf": (200, {"content-type": "Application/PDF"}, pdf(1)),
+        },
+    )
+    browser = Browser("acme.example")
+    assert browser.fetch_page("https://acme.example/html")["headings"] == ["Policy"]
+    assert browser.fetch_page("https://acme.example/pdf")["headings"] == ["PDF page 1"]
+
+
+def test_a_huge_page_is_dropped_while_it_downloads(monkeypatch):
+    chunk = b"word " * 20_000  # 100 KB
+    sent = []
+
+    def body():
+        for _ in range(200):  # 20 MB if nothing stops it
+            sent.append(len(chunk))
+            yield chunk
+
+    url = "https://acme.example/huge"
+    fake_web(monkeypatch, {url: (200, {"content-type": "text/html"}, body())})
+    result = Browser("acme.example").fetch_page(url)
+
+    assert "larger than 5 MB" in result["error"]
+    assert sum(sent) <= MAX_PAGE_BYTES + len(chunk)
+
+
+def test_a_pdf_with_too_many_pages_is_refused(monkeypatch):
+    url = "https://acme.example/privacy.pdf"
+    fake_web(monkeypatch, {url: (200, {"content-type": "application/pdf"}, pdf(MAX_PDF_PAGES + 1))})
+    assert "more than 100 pages" in Browser("acme.example").fetch_page(url)["error"]
 
 
 # Text around tags

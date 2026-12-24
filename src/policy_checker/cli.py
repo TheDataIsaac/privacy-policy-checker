@@ -21,8 +21,12 @@ def check(
 ) -> None:
     """Run the agent on one website or privacy policy address."""
     from policy_checker.agent import Settings, check_policy
+    from policy_checker.pages import PageError
 
-    report = check_policy(website, Settings())
+    try:
+        report = check_policy(website, Settings())
+    except PageError as error:  # the website address itself is not valid
+        raise typer.BadParameter(str(error)) from error
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
         return

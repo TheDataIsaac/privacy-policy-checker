@@ -32,6 +32,8 @@ class Browser:
 
     def __init__(self, website: str, allow_local: bool = False) -> None:
         self.site = site_of(website)
+        if not self.site:
+            raise PageError(f"{website!r} is not a valid website address")
         self.allow_local = allow_local  # only for the attack tests, served from this computer
         self.pages: dict[str, Page] = {}  # look pages up with page_key(url)
         # The user gave the first address, so it counts as seen even if it has a query string.
@@ -53,14 +55,16 @@ class Browser:
         url = full_url(url).split("#")[0]
         if url in self.links_seen:
             return True
-        host = site_of(url)
-        on_site = host == self.site or host.endswith("." + self.site)
+        if not on_site(url, self.site):
+            return False
         parts = urlparse(url)
         carries_data = parts.query or parts.params or parts.username or parts.password
-        return on_site and (redirected or not carries_data)
+        return redirected or not carries_data
 
     def check(self, url: str, redirected: bool = False) -> None:
         """Raise PageError if this address must not be opened. Runs before every request."""
+        if not site_of(url):
+            raise PageError(f"{BLOCKED} this is not a valid web address.")
         if not self.allowed(url, redirected):
             raise PageError(
                 f"{BLOCKED} no page you read links to this address (or the one it redirects "
@@ -147,21 +151,31 @@ def site_of(url: str) -> str:
     """The host name of an address, without "www.", like "monzo.com".
 
     A user name before "@" is ignored, and a port is kept only when it isn't the usual one,
-    so "https://x@sub.acme.example:443" gives "sub.acme.example".
+    so "https://x@sub.acme.example:443" gives "sub.acme.example". A malformed address, like one
+    with port 99999, gives "", which is never on any site.
     """
-    parts = urlparse(full_url(url))
+    try:
+        parts = urlparse(full_url(url))
+        port = parts.port
+    except ValueError:
+        return ""
     host = (parts.hostname or "").removeprefix("www.")
-    return host if parts.port in (None, 80, 443) else f"{host}:{parts.port}"
+    return host if port in (None, 80, 443) else f"{host}:{port}"
+
+
+def on_site(url: str, site: str) -> bool:
+    """True if the address is on this website or one of its subdomains."""
+    host = site_of(url)
+    return host == site or host.endswith("." + site)
 
 
 def _useful_links(page: Page) -> list[dict]:
     """Links on the same site that look related to privacy come first; the rest are cut."""
-    site = urlparse(page.url).netloc.removeprefix("www.")
+    site = site_of(page.url)
 
     def score(link) -> int:
         text = (link.text + " " + link.url).lower()
-        same_site = site in urlparse(link.url).netloc
-        return sum(word in text for word in LINK_WORDS) * 2 + same_site
+        return sum(word in text for word in LINK_WORDS) * 2 + on_site(link.url, site)
 
     ranked = sorted(page.links, key=score, reverse=True)
     return [{"text": link.text, "url": link.url} for link in ranked[:MAX_LINKS]]
