@@ -1,6 +1,8 @@
 """Offline tests for quote verification, fetch domain boundaries and HTML parsing."""
 
+import gzip
 import io
+import time
 from contextlib import contextmanager
 
 import httpx
@@ -470,6 +472,34 @@ def test_a_huge_page_is_dropped_while_it_downloads(monkeypatch):
 
     assert "larger than 5 MB" in result["error"]
     assert sum(sent) <= MAX_PAGE_BYTES + len(chunk)
+
+
+def test_a_small_zipped_page_that_unpacks_to_a_huge_one_is_dropped(monkeypatch):
+    zipped = gzip.compress(b"word " * 20_000_000)  # 100 MB in about 100 KB
+    sent = []
+
+    def body():
+        for start in range(0, len(zipped), 1000):
+            sent.append(start)
+            yield zipped[start : start + 1000]  # each piece unpacks to about 1 MB
+
+    url = "https://acme.example/zipped"
+    headers = {"content-type": "text/html", "content-encoding": "gzip"}
+    fake_web(monkeypatch, {url: (200, headers, body())})
+
+    assert "larger than 5 MB" in Browser("acme.example").fetch_page(url)["error"]
+    assert len(sent) < 10
+
+
+def test_a_page_that_arrives_in_tiny_pieces_is_put_together_quickly(monkeypatch):
+    """Copying the whole page for every piece took 4 seconds here."""
+    pieces = (b"x" * 100 for _ in range(MAX_PAGE_BYTES // 100 + 1))  # just over the limit
+    url = "https://acme.example/slow"
+    fake_web(monkeypatch, {url: (200, {"content-type": "text/html"}, pieces)})
+
+    start = time.process_time()
+    assert "larger than 5 MB" in Browser("acme.example").fetch_page(url)["error"]
+    assert time.process_time() - start < 1
 
 
 def test_a_pdf_with_too_many_pages_is_refused(monkeypatch):

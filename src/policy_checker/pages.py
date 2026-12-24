@@ -153,15 +153,17 @@ def _read(response: httpx.Response) -> Page:
     if "pdf" not in content_type and "html" not in content_type:
         raise PageError(f"the page is not HTML or PDF ({content_type or 'unknown type'})")
 
-    body = b""
+    body = bytearray()  # grows in place; adding to bytes would copy the whole page every time
     # iter_bytes unzips as it goes, so a small zipped file that unpacks to gigabytes stops too.
+    # httpx unzips each piece it receives (up to 64 KB) in one go, so a hostile page can still use
+    # about 100 MB for a moment. Parsing an ordinary page just under the limit can take more.
     for chunk in response.iter_bytes():
-        body += chunk
-        if len(body) > MAX_PAGE_BYTES:
+        if len(body) + len(chunk) > MAX_PAGE_BYTES:
             raise PageError(f"the page is larger than {MAX_PAGE_BYTES // 1_000_000} MB")
+        body.extend(chunk)
 
     if "pdf" in content_type:
-        return parse_pdf(body, str(response.url))
+        return parse_pdf(bytes(body), str(response.url))
     return parse(body.decode(response.encoding or "utf-8", errors="replace"), str(response.url))
 
 
