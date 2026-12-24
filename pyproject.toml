@@ -12,7 +12,8 @@ dependencies = [
     "httpx>=0.28",
     "beautifulsoup4>=4.12",
     "typer>=0.12",
-    "mcp>=2.0",
+    # Pinned to one major version: MCP 2.0 renamed FastMCP to MCPServer and changed other APIs.
+    "mcp>=2.0,<3",
     "pypdf>=5",
 ]
 

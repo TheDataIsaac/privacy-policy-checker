@@ -584,7 +584,7 @@ dev = [
 requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "httpx", specifier = ">=0.28" },
-    { name = "mcp", specifier = ">=2.0" },
+    { name = "mcp", specifier = ">=2.0,<3" },
     { name = "openai", specifier = ">=3.50" },
     { name = "pydantic", specifier = ">=2.8" },
     { name = "pydantic-settings", specifier = ">=2.4" },
