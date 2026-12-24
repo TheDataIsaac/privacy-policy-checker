@@ -5,6 +5,7 @@ A tool never raises: problems come back as {"error": "..."} so the model can rea
 something else, like a human would after a broken link.
 """
 
+import re
 from urllib.parse import urlparse
 
 from policy_checker.pages import Page, PageError, fetch, full_url, is_public, page_key
@@ -13,6 +14,7 @@ from policy_checker.schema import Findings
 MAX_LINKS = 40
 MAX_SECTION_CHARS = 6000
 MAX_SEARCH_HITS = 8
+MAX_HIT_CHARS = 1000
 LINK_WORDS = ["privacy", "cookie", "data", "gdpr", "rights", "legal", "policy", "protection"]
 BLOCKED = "Blocked:"  # how a refused fetch starts, so the trace shows it was refused
 
@@ -112,24 +114,33 @@ class Browser:
         page = self.pages.get(page_key(url))
         if page is None:
             return {"error": "Fetch this page with fetch_page first.", "url": url}
-        wanted = [w.lower() for w in words if w.strip()]
-        hits = []
+        wanted = [re.escape(w) for w in words if w.strip()]
+        if not wanted:
+            return {"url": page.url, "matches": 0, "results": []}
+        any_word = re.compile("|".join(wanted), re.IGNORECASE)
+
+        hits = []  # the first result from each matching heading or paragraph
+        more = []  # further results from the same place, listed last so they crowd nothing out
         for section in page.sections:
-            if any(w in section.heading.lower() for w in wanted):
-                # The heading itself matches, so one result with the start of the section is
-                # enough. The model can read the rest with read_section.
-                hits.append({"heading": section.heading, "text": section.text[:1000]})
-                continue
-            for paragraph in section.text.splitlines():
-                positions = [paragraph.lower().find(w) for w in wanted if w in paragraph.lower()]
-                if positions:
+            text = section.text
+            shown = 0  # how far into the section the results already reach
+            heading_matches = any_word.search(section.heading)
+            if heading_matches:
+                hits.append({"heading": section.heading, "text": text[:MAX_HIT_CHARS]})
+                shown = MAX_HIT_CHARS
+            for paragraph in re.finditer(".+", text):
+                results = more if heading_matches else hits
+                for match in any_word.finditer(text, *paragraph.span()):
+                    if match.end() <= shown:
+                        continue  # an earlier result already includes this match
                     # A long paragraph is cut to 1,000 characters starting a little before the
-                    # first match, so the match itself is never cut off.
-                    start = max(0, min(positions) - 200)
-                    hits.append(
-                        {"heading": section.heading, "text": paragraph[start : start + 1000]}
-                    )
-        return {"url": page.url, "matches": len(hits), "results": hits[:MAX_SEARCH_HITS]}
+                    # match, so the match itself is never cut off.
+                    start = max(paragraph.start(), match.start() - 200)
+                    shown = min(start + MAX_HIT_CHARS, paragraph.end())
+                    results.append({"heading": section.heading, "text": text[start:shown]})
+                    results = more
+        found = hits + more
+        return {"url": page.url, "matches": len(found), "results": found[:MAX_SEARCH_HITS]}
 
 
 def site_of(url: str) -> str:

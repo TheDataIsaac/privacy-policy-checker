@@ -2,9 +2,10 @@
 
 import io
 import ipaddress
+import re
 import socket
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -168,22 +169,42 @@ def _sections(soup: BeautifulSoup) -> list[Section]:
     The walk visits pieces of text, not a list of allowed tags, so nothing is lost when a site
     keeps its policy in <div>s or a table header, and nested tags can't count text twice.
     """
-    sections = [Section(heading="(top of page)", text="")]
+    # Each section is a heading and its lines, and each line is a list of pieces of text.
+    sections = [("(top of page)", [])]
     last_block = None
     for node in soup.descendants:
         if node.name in HEADINGS:
-            heading = node.get_text(" ", strip=True)
+            heading = _join(node.strings)
             if heading:
-                sections.append(Section(heading=heading, text=""))
+                sections.append((heading, []))
         elif node.name == "br":
             last_block = None  # the text after a line break goes on a new line
         # The exact type check skips HTML comments, which are a subclass of NavigableString.
-        elif type(node) is NavigableString and node.strip() and not node.find_parent(HEADINGS):
+        elif type(node) is NavigableString and not node.find_parent(HEADINGS):
             block = node.find_parent(BLOCKS)
-            section = sections[-1]
-            if section.text:
-                same_line = block is not None and block is last_block
-                section.text += " " if same_line else "\n"
-            section.text += node.strip()
-            last_block = block
-    return [s for s in sections if s.text or s.heading != "(top of page)"]
+            lines = sections[-1][1]
+            if lines and block is not None and block is last_block:
+                lines[-1].append(node)  # a tag inside a sentence: the same line goes on
+            elif node.strip():
+                lines.append([node])
+                last_block = block
+    return [
+        Section(heading, "\n".join(_join(line) for line in lines))
+        for heading, lines in sections
+        if lines or heading != "(top of page)"
+    ]
+
+
+def _join(pieces: Iterable[str]) -> str:
+    """Join the pieces of one line, which are split wherever a tag like <a> starts or ends.
+
+    The page's own spaces are kept and none are added next to punctuation, so <b>Monzo</b>'s stays
+    "Monzo's" and (<a>ICO</a>) stays "(ICO)". Two words with only a tag between them, like
+    <span>Retention</span><span>We keep</span>, still get a space so they don't run together.
+    """
+    line = ""
+    for piece in pieces:
+        if re.match(r"[\w.,;:!?]", line[-1:]) and re.match(r"\w", piece):
+            line += " "
+        line += piece
+    return " ".join(line.split())

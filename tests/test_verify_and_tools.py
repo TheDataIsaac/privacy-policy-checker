@@ -343,6 +343,72 @@ def test_capitals_in_an_address_path_still_matter(monkeypatch):
     assert "error" in browser.search_page("https://acme.example/privacy", ["text"])
 
 
+# Text around tags
+
+
+@pytest.mark.parametrize(
+    ("html", "text"),
+    [
+        ("<strong>Monzo</strong>'s team", "Monzo's team"),
+        ("the regulator (<a href='/ico'>ICO</a>).", "the regulator (ICO)."),
+        ("each called a '<em>legal basis</em>'", "each called a 'legal basis'"),
+        ("Email <span>dpo</span>@monzo.com.", "Email dpo@monzo.com."),
+        ("We  keep\n   <b>account</b> <i>data</i>  safe.", "We keep account data safe."),
+        ("<span>Retention</span><span>We keep</span>", "Retention We keep"),
+        ("How long?<span>90 days</span>", "How long? 90 days"),
+        ("First line<br>second line", "First line\nsecond line"),
+    ],
+)
+def test_inline_tags_add_no_spaces_and_glue_no_words(html, text):
+    page = parse(f"<h2>Title</h2><p>{html}</p>", "https://acme.example")
+    assert page.sections[0].text == text
+
+
+def test_inline_tags_in_a_heading_add_no_spaces():
+    page = parse(
+        "<h2><strong>Monzo</strong>'s <em>rights</em></h2><p>Text.</p>", "https://a.example"
+    )
+    assert page.sections[0].heading == "Monzo's rights"
+
+
+# Searching a page
+
+
+def browser_with(*sections: Section) -> Browser:
+    browser = Browser("acme.example")
+    page = Page(url="https://acme.example/privacy", title="Privacy", sections=list(sections))
+    browser.pages[page.url] = page
+    return browser
+
+
+@pytest.mark.parametrize("separator", ["\n", " "], ids=["paragraphs", "one long paragraph"])
+def test_search_reads_past_the_start_of_a_section_whose_heading_matches(separator):
+    filler = separator.join(["We explain our retention rules in plain words."] * 100)
+    section = Section("Retention", separator.join([filler, "Backups go after 90 days."]))
+    results = browser_with(section).search_page(
+        "https://acme.example/privacy", ["90 days", "backups"]
+    )["results"]
+    assert "90 days" in results[-1]["text"]
+
+    # The word in the heading matches too, and the start of the section still comes first.
+    results = browser_with(section).search_page("https://acme.example/privacy", ["retention"])
+    assert results["results"][0]["text"] == section.text[:1000]
+    assert results["matches"] > 1
+
+
+def test_search_returns_a_match_near_the_start_of_the_section_only_once():
+    browser = browser_with(Section("Retention", "Our retention period is 90 days.\nThank you."))
+    found = browser.search_page("https://acme.example/privacy", ["retention", "90 days"])
+    assert found["matches"] == 1
+
+
+def test_a_long_matching_section_does_not_push_later_sections_out_of_the_results():
+    long_section = Section("Your data", "\n".join(["We use your data with care. " * 10] * 50))
+    browser = browser_with(long_section, Section("Contact", "Ask our data protection officer."))
+    results = browser.search_page("https://acme.example/privacy", ["data"])["results"]
+    assert [hit["heading"] for hit in results[:2]] == ["Your data", "Contact"]
+
+
 def test_a_quote_found_on_another_page_gets_that_pages_address():
     policy = Page(
         url="https://acme.example/privacy",

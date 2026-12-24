@@ -31,7 +31,7 @@ def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     text = text.translate(SAME_CHARACTER).replace("\u200b", "")
     text = re.sub(r"\s+", " ", text)
-    # A link inside a sentence often leaves a space before the next full stop or comma
+    # Some pages, and text taken out of PDFs, have a stray space before a full stop or comma
     # ("dpo@monzo.com ."), which a model copying the sentence leaves out.
     text = re.sub(r" ([.,;:])", r"\1", text)
     return text.lower().strip()
