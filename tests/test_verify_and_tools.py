@@ -7,7 +7,15 @@ import httpx
 import pytest
 from pypdf import PdfWriter
 
-from policy_checker.pages import MAX_PAGE_BYTES, MAX_PDF_PAGES, Page, PageError, Section, parse
+from policy_checker.pages import (
+    MAX_PAGE_BYTES,
+    MAX_PDF_PAGES,
+    Page,
+    PageError,
+    Section,
+    is_public,
+    parse,
+)
 from policy_checker.schema import Finding, Status
 from policy_checker.tools import BLOCKED, Browser, site_of
 from policy_checker.verify import check, normalise, quote_found
@@ -339,6 +347,37 @@ def test_a_malformed_address_is_an_error_message_and_not_a_crash():
     assert "not a valid web address" in browser.fetch_page(bad)["error"]
 
 
+@pytest.mark.parametrize("bad", ["http://[bad", "http://[]:80/", "https://acme.example/a\nb"])
+def test_an_address_python_cannot_read_is_an_error_message_too(monkeypatch, bad):
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (PUBLIC_IP, 0))])
+    assert "error" in Browser("acme.example").fetch_page(bad)
+
+
+@pytest.mark.parametrize("bad", ["http://[bad", "https://a..acme.example/"])
+def test_a_malformed_host_name_is_a_page_error(bad):
+    with pytest.raises(PageError, match="could not find this website"):
+        is_public(bad)
+
+
+@pytest.mark.parametrize("location", ["http://[bad", "ftp://acme.example/privacy"])
+def test_a_redirect_to_something_that_is_not_a_web_address_is_refused(monkeypatch, location):
+    fake_web(monkeypatch, {"https://acme.example/privacy": redirect_to(location)})
+    result = Browser("acme.example").fetch_page("https://acme.example/privacy")
+    assert "redirects to something that is not a valid web address" in result["error"]
+
+
+@pytest.mark.parametrize("broken", ["http://[bad", "http://[]:80/"])
+def test_a_page_with_a_broken_link_can_still_be_read(monkeypatch, broken):
+    url = "https://acme.example/privacy"
+    html = f'<p>Our policy.</p><a href="{broken}">Old</a><a href="/cookies">Cookies</a>'
+    fake_web(monkeypatch, {url: html_page(html)})
+    browser = Browser("acme.example")
+
+    links = browser.fetch_page(url)["links"]
+    assert links == [{"text": "Cookies", "url": "https://acme.example/cookies"}]
+    assert "Our policy." in browser.pages[url].text
+
+
 def test_own_links_rank_above_lookalikes_and_a_broken_link_is_harmless(monkeypatch):
     html = """<a href="https://evilacme.example/privacy">Privacy</a>
               <a href="https://acme.example:99999/privacy">Privacy</a>
@@ -352,7 +391,11 @@ def test_own_links_rank_above_lookalikes_and_a_broken_link_is_harmless(monkeypat
 
 @pytest.mark.parametrize(
     "spelling",
-    ["https://acme.example/privacy", "HTTPS://Acme.example/privacy/", "acme.example/privacy#top"],
+    [
+        "https://acme.example/privacy",
+        "HTTPS://Acme.example/privacy/",
+        "acme.example/privacy#top",
+    ],
 )
 def test_a_fetched_page_is_found_however_its_address_is_spelled(monkeypatch, spelling):
     page = html_page("<h1>Policy</h1><p>Text.</p>")

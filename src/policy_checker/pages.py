@@ -72,14 +72,27 @@ def page_key(url: str) -> str:
     return f"{scheme.lower()}://{host.lower()}{slash}{path}".rstrip("/")
 
 
+def link_address(page_url: str, href: str) -> str | None:
+    """The full address behind a link or redirect, or None if it isn't a valid web address.
+
+    One broken link must not make the whole page unreadable, and urljoin and urlparse raise
+    ValueError on an address like "http://[bad".
+    """
+    try:
+        url = urljoin(page_url, href).split("#")[0]
+        return url if urlparse(url).scheme in ("http", "https") else None
+    except ValueError:
+        return None
+
+
 def is_public(url: str) -> bool:
     """False if the host is this computer or a private network, going by its real IP addresses."""
-    host = urlparse(url).hostname
-    if not host:
-        return False
     try:
+        host = urlparse(url).hostname
+        if not host:
+            return False
         found = socket.getaddrinfo(host, None)
-    except socket.gaierror as error:
+    except (socket.gaierror, ValueError) as error:  # ValueError: a malformed name, like "a..b"
         raise PageError("could not find this website") from error
     addresses = [ipaddress.ip_address(entry[4][0]) for entry in found]
     return bool(addresses) and all(
@@ -95,8 +108,6 @@ def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
     """
     url = full_url(url)
     for hop in range(MAX_REDIRECTS + 1):
-        if urlparse(url).scheme not in ("http", "https"):
-            raise PageError("only http and https addresses are allowed")
         check(url, hop > 0)  # hop > 0: the website chose this address with a redirect
         try:
             # stream() downloads the body only when it is read, so _read can stop at the limit.
@@ -106,9 +117,11 @@ def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
                 if not response.has_redirect_location:
                     return _read(response)
                 # A redirect can be relative ("/privacy"), so join it to the address it came from.
-                url = urljoin(url, response.headers["location"])
-        except httpx.HTTPError as error:
+                url = link_address(url, response.headers["location"])
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as error:
             raise PageError(f"could not download the page ({type(error).__name__})") from error
+        if url is None:
+            raise PageError("the page redirects to something that is not a valid web address")
     raise PageError(f"the page redirected more than {MAX_REDIRECTS} times")
 
 
@@ -177,8 +190,8 @@ def _links(soup: BeautifulSoup, base_url: str) -> list[Link]:
     seen = set()
     links = []
     for a in soup.find_all("a", href=True):
-        url = urljoin(base_url, a["href"]).split("#")[0]
-        if urlparse(url).scheme not in ("http", "https") or url in seen:
+        url = link_address(base_url, a["href"])
+        if url is None or url in seen:
             continue
         seen.add(url)
         links.append(Link(text=a.get_text(" ", strip=True)[:80], url=url))
