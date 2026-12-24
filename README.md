@@ -69,9 +69,10 @@ and calls the model again. Every step is written to a trace file.
    phrase like "your rights" appears in almost any policy.
 3. **Unknown is not missing.** If a page can't be read (blocked, or built with JavaScript), the
    item is `not_read`, not `missing`. Saying a company leaves something out when you never saw
-   the page would be a false accusation. The prompt asks for this, and code enforces the simple
-   case: if no page with at least 300 words was read, every `missing` becomes `not_read`, and a
-   `policy_url` the agent never opened is left empty.
+   the page would be a false accusation. The prompt asks for this, and code enforces it: unless
+   the page at `policy_url` was read and has at least 300 words, every `missing` becomes
+   `not_read`. Reading a long home page doesn't count. A `policy_url` the agent never opened is
+   left empty.
 4. **Tools don't crash the run.** A broken link comes back to the model as an error message it
    can read, and it tries another way, like a person would.
 5. **Every run leaves a trace.** When an answer is wrong, the trace shows whether the page, the

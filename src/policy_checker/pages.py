@@ -56,6 +56,18 @@ def full_url(url: str) -> str:
     return url if url.lower().startswith(("http://", "https://")) else "https://" + url
 
 
+def page_key(url: str) -> str:
+    """One spelling per page, so "Monzo.com/privacy/#top" finds "https://monzo.com/privacy".
+
+    Only the scheme and host ignore capitals: /Privacy and /privacy can be different pages. It
+    splits the address by hand because urlparse raises an error on some malformed ones, and the
+    model can write anything.
+    """
+    scheme, _, rest = full_url(url.strip()).split("#")[0].partition("://")
+    host, slash, path = rest.partition("/")
+    return f"{scheme.lower()}://{host.lower()}{slash}{path}".rstrip("/")
+
+
 def is_public(url: str) -> bool:
     """False if the host is this computer or a private network, going by its real IP addresses."""
     host = urlparse(url).hostname

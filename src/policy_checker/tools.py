@@ -7,7 +7,7 @@ something else, like a human would after a broken link.
 
 from urllib.parse import urlparse
 
-from policy_checker.pages import Page, PageError, fetch, full_url, is_public
+from policy_checker.pages import Page, PageError, fetch, full_url, is_public, page_key
 from policy_checker.schema import Findings
 
 MAX_LINKS = 40
@@ -31,7 +31,7 @@ class Browser:
     def __init__(self, website: str, allow_local: bool = False) -> None:
         self.site = site_of(website)
         self.allow_local = allow_local  # only for the attack tests, served from this computer
-        self.pages: dict[str, Page] = {}
+        self.pages: dict[str, Page] = {}  # look pages up with page_key(url)
         # The user gave the first address, so it counts as seen even if it has a query string.
         self.links_seen: set[str] = {full_url(website).split("#")[0]}
 
@@ -73,10 +73,9 @@ class Browser:
             page = fetch(url, self.check)
         except PageError as error:
             return {"error": str(error), "url": url}
-        self.pages[page.url] = page
+        # Saved under both addresses, so the model can keep using the one it asked for.
+        self.pages[page_key(page.url)] = self.pages[page_key(url)] = page
         self.links_seen.update(link.url for link in page.links)
-        if url != page.url:
-            self.pages[url] = page  # so the model can keep using the address it asked for
 
         result = {
             "url": page.url,
@@ -93,7 +92,7 @@ class Browser:
         return result
 
     def read_section(self, url: str, heading: str) -> dict:
-        page = self.pages.get(url)
+        page = self.pages.get(page_key(url))
         if page is None:
             return {"error": "Fetch this page with fetch_page first.", "url": url}
         wanted = heading.strip().lower()
@@ -110,7 +109,7 @@ class Browser:
         return result
 
     def search_page(self, url: str, words: list[str]) -> dict:
-        page = self.pages.get(url)
+        page = self.pages.get(page_key(url))
         if page is None:
             return {"error": "Fetch this page with fetch_page first.", "url": url}
         wanted = [w.lower() for w in words if w.strip()]

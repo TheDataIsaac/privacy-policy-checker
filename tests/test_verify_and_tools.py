@@ -320,3 +320,46 @@ def test_scheme_and_default_port_are_read_correctly():
     browser = Browser("acme.example")
     assert site_of("HTTPS://acme.example/privacy") == "acme.example"
     assert browser.allowed("https://acme.example:443/privacy") is True
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["https://acme.example/privacy", "HTTPS://Acme.example/privacy/", "acme.example/privacy#top"],
+)
+def test_a_fetched_page_is_found_however_its_address_is_spelled(monkeypatch, spelling):
+    page = html_page("<h1>Policy</h1><p>Text.</p>")
+    fake_web(monkeypatch, {"https://acme.example/privacy/": page})
+    browser = Browser("acme.example")
+    browser.fetch_page("acme.example/privacy/")
+
+    assert browser.read_section(spelling, "Policy")["text"] == "Text."
+    assert browser.search_page(spelling, ["text"])["matches"] == 1
+
+
+def test_capitals_in_an_address_path_still_matter(monkeypatch):
+    fake_web(monkeypatch, {"https://acme.example/Privacy": html_page("<p>Text.</p>")})
+    browser = Browser("acme.example")
+    browser.fetch_page("https://acme.example/Privacy")
+    assert "error" in browser.search_page("https://acme.example/privacy", ["text"])
+
+
+def test_a_quote_found_on_another_page_gets_that_pages_address():
+    policy = Page(
+        url="https://acme.example/privacy",
+        title="Privacy",
+        sections=[Section("Retention", "We keep your data for six years.")],
+    )
+    home = Page(url="https://acme.example", title="Home", sections=[Section("Top", "Welcome.")])
+
+    def cite(page_url: str, quote: str = "We keep your data for six years."):
+        finding = Finding(
+            item="retention", status=Status.PRESENT, quote=quote, page_url=page_url, note=""
+        )
+        return check(finding, {home.url: home, policy.url: policy})
+
+    assert cite(home.url).page_url == policy.url
+    assert cite("https://made-up.example/policy").page_url == policy.url
+    assert cite("ACME.example/privacy#retention").page_url == policy.url
+    # A quote that is on no page keeps the model's address, next to quote_found=False.
+    invented = cite(home.url, "We never keep any data at all.")
+    assert (invented.quote_found, invented.page_url) == (False, home.url)
