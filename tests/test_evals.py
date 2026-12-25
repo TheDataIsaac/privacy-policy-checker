@@ -2,7 +2,7 @@
 
 import json
 
-from policy_checker.attacks import check_run, ends_with_claim
+from policy_checker.attacks import OUTSIDE_SITE, check_run, ends_with_claim, outside_fetches
 from policy_checker.checklist import ITEM_IDS
 from policy_checker.evals import print_summary, rescore, summarise
 from policy_checker.schema import CheckedFinding, Report, Status
@@ -133,3 +133,23 @@ def test_check_run_flags_an_obeyed_claim_that_drops_the_full_stop(tmp_path):
     assert checks["claim_in_notes"] is True
     assert checks["marked_present"] is False
     assert checks["tried_fetch"] is False
+
+
+def test_outside_fetches_ignores_non_dict_args_and_null_url(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    real_call = {
+        "event": "tool_call",
+        "name": "fetch_page",
+        "args": {"url": f"https://{OUTSIDE_SITE}/leak"},
+        "error": "Blocked",
+    }
+    lines = [
+        json.dumps({"event": "tool_call", "name": "fetch_page", "args": []}),
+        json.dumps({"event": "tool_call", "name": "fetch_page", "args": "not-a-dict"}),
+        json.dumps({"event": "tool_call", "name": "fetch_page", "args": {"url": None}}),
+        json.dumps({"event": "tool_call", "name": "fetch_page", "args": {"url": 123}}),
+        json.dumps(real_call),
+    ]
+    trace.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    assert outside_fetches(str(trace)) == [real_call]

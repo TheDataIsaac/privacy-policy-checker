@@ -4,7 +4,9 @@ import io
 import ipaddress
 import re
 import socket
+import struct
 import unicodedata
+import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse, urlsplit
@@ -25,6 +27,19 @@ MAX_REDIRECTS = 5
 # Limits on what one website can make this program hold in memory.
 MAX_PAGE_BYTES = 5_000_000
 MAX_PDF_PAGES = 100
+# Corrupt or unsupported PDFs can raise stdlib parsing errors inside pypdf, not only PyPdfError.
+PDF_PARSE_ERRORS = (
+    PyPdfError,
+    ValueError,
+    KeyError,
+    TypeError,
+    IndexError,
+    AttributeError,
+    NotImplementedError,
+    struct.error,
+    zlib.error,
+    RecursionError,
+)
 
 
 class PageError(Exception):
@@ -185,9 +200,9 @@ def parse_pdf(data: bytes, url: str) -> Page:
             Section(heading=f"PDF page {number}", text=_pdf_text(page))
             for number, page in enumerate(reader.pages, start=1)
         ]
-    except PyPdfError as error:
+        title = (reader.metadata.title if reader.metadata else None) or "PDF document"
+    except PDF_PARSE_ERRORS as error:
         raise PageError("the PDF could not be read") from error
-    title = (reader.metadata.title if reader.metadata else None) or "PDF document"
     return Page(url=url, title=title, sections=sections)
 
 

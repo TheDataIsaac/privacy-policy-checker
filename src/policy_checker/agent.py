@@ -99,6 +99,8 @@ def check_policy(website: str, settings: Settings, allow_local: bool = False) ->
         input_tokens += step_input
         output_tokens += step_output
         calls = [item for item in response.output if item.type == "function_call"]
+        # submit_findings goes last so any other tool call in the same turn runs first.
+        calls.sort(key=lambda call: call.name == "submit_findings")
         tracer.log(
             "model_call",
             step=step,
@@ -118,7 +120,13 @@ def check_policy(website: str, settings: Settings, allow_local: bool = False) ->
 
         for call in calls:
             if call.name == "submit_findings":
-                findings, problem = read_findings(call.arguments)
+                if len(calls) > 1:
+                    findings, problem = (
+                        None,
+                        "Read the other tool results first, then call submit_findings on its own.",
+                    )
+                else:
+                    findings, problem = read_findings(call.arguments)
                 if findings:
                     return finish(
                         website, findings, browser, step, tracer, input_tokens, output_tokens

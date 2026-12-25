@@ -158,3 +158,34 @@ def test_traces_do_not_depend_on_the_folder_the_program_starts_in(monkeypatch, t
     folder = Settings(_env_file=None, openai_api_key="test").trace_folder
     assert folder.is_absolute()
     assert not folder.is_relative_to(tmp_path)
+
+
+@pytest.mark.parametrize("submit_first", [True, False])
+def test_submit_findings_in_parallel_with_fetch_runs_fetch_and_refuses_early_exit(
+    monkeypatch, tmp_path, submit_first
+):
+    fetch_call = SimpleNamespace(
+        type="function_call",
+        name="fetch_page",
+        arguments=json.dumps({"url": POLICY}),
+        call_id="id-fetch",
+    )
+    submit_call = submits(ITEM_IDS).output[0]
+    parallel_output = [submit_call, fetch_call] if submit_first else [fetch_call, submit_call]
+    parallel_reply = SimpleNamespace(
+        output=parallel_output, usage=SimpleNamespace(input_tokens=100, output_tokens=10)
+    )
+
+    report, client = run(monkeypatch, tmp_path, [parallel_reply, submits(ITEM_IDS)])
+
+    assert (report.stopped, report.steps) == ("submitted", 2)
+    assert report.pages_read == [POLICY]
+    outputs = {
+        msg["call_id"]: json.loads(msg["output"])
+        for msg in client.sent[1]
+        if isinstance(msg, dict) and msg.get("type") == "function_call_output"
+    }
+    assert outputs["id-fetch"]["headings"] == ["Privacy"]
+    assert "Read the other tool results first" in outputs[submit_call.call_id]["error"]
+    findings = {f.item: f for f in report.findings}
+    assert findings["retention"].quote_found is True

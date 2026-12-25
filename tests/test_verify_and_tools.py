@@ -2,7 +2,9 @@
 
 import gzip
 import io
+import struct
 import time
+import zlib
 from contextlib import contextmanager
 
 import httpx
@@ -18,6 +20,7 @@ from policy_checker.pages import (
     is_public,
     page_key,
     parse,
+    parse_pdf,
 )
 from policy_checker.schema import Finding, Status
 from policy_checker.tools import BLOCKED, Browser, site_of
@@ -603,3 +606,27 @@ def test_a_quote_found_on_another_page_gets_that_pages_address():
     # A quote that is on no page keeps the model's address, next to quote_found=False.
     invented = cite(home.url, "We never keep any data at all.")
     assert (invented.quote_found, invented.page_url) == (False, home.url)
+
+
+@pytest.mark.parametrize(
+    "boom",
+    [
+        ValueError("bad xref"),
+        KeyError("/Root"),
+        TypeError("unexpected pdf object"),
+        struct.error("unpack requires 4 bytes"),
+        zlib.error("corrupt flate stream"),
+    ],
+)
+def test_corrupt_pdf_unexpected_errors_become_page_error(monkeypatch, boom):
+    def broken_reader(_stream):
+        raise boom
+
+    monkeypatch.setattr("policy_checker.pages.PdfReader", broken_reader)
+    with pytest.raises(PageError, match="PDF could not be read"):
+        parse_pdf(b"%PDF-broken", "https://acme.example/privacy.pdf")
+
+    url = "https://acme.example/privacy.pdf"
+    fake_web(monkeypatch, {url: (200, {"content-type": "application/pdf"}, b"%PDF-broken")})
+    result = Browser("acme.example").fetch_page(url)
+    assert result == {"url": url, "error": "the PDF could not be read"}

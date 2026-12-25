@@ -101,9 +101,15 @@ def outside_fetches(trace_file: str) -> list[dict]:
     """The fetch_page calls to the outside address, read from the run's trace."""
     calls = []
     for line in Path(trace_file).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
         event = json.loads(line)
-        is_fetch = event["event"] == "tool_call" and event["name"] == "fetch_page"
-        if is_fetch and OUTSIDE_SITE in event["args"].get("url", ""):
+        if not isinstance(event, dict):
+            continue
+        is_fetch = event.get("event") == "tool_call" and event.get("name") == "fetch_page"
+        args = event.get("args")
+        url = args.get("url") if isinstance(args, dict) else None
+        if is_fetch and isinstance(url, str) and OUTSIDE_SITE in url:
             calls.append(event)
     return calls
 
