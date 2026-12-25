@@ -6,6 +6,7 @@ import struct
 import time
 import zlib
 from contextlib import contextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -630,3 +631,129 @@ def test_corrupt_pdf_unexpected_errors_become_page_error(monkeypatch, boom):
     fake_web(monkeypatch, {url: (200, {"content-type": "application/pdf"}, b"%PDF-broken")})
     result = Browser("acme.example").fetch_page(url)
     assert result == {"url": url, "error": "the PDF could not be read"}
+
+
+def test_is_public_uses_idna2008_raw_host_matching_httpx(monkeypatch):
+    seen_hosts = []
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        seen_hosts.append(host)
+        if host == "xn--fa-hia.example":
+            return [(0, 0, 0, "", ("127.0.0.1", 0))]
+        return [(0, 0, 0, "", (PUBLIC_IP, 0))]
+
+    monkeypatch.setattr("socket.getaddrinfo", fake_getaddrinfo)
+
+    assert is_public("https://faß.example/") is False
+    assert seen_hosts[-1] == "xn--fa-hia.example"
+
+    assert is_public("https://ς.example/") is True
+    assert seen_hosts[-1] == "xn--3xa.example"
+
+
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b::10.0.0.1",
+        "64:ff9b:1::10.0.0.1",
+        "64:ff9b:1::93.184.216.34",
+        "240.0.0.1",
+    ],
+)
+def test_is_public_blocks_nat64_and_reserved_addresses(monkeypatch, ip):
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (ip, 0))])
+    assert is_public("https://nat64.example/") is False
+
+
+@pytest.mark.parametrize("ip", ["2606:2800:220:1:248:1893:25c8:1946", "64:ff9b::93.184.216.34"])
+def test_is_public_allows_global_ipv6_and_public_nat64_addresses(monkeypatch, ip):
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (ip, 0))])
+    assert is_public("https://example.com/") is True
+
+
+def test_fetch_passes_trust_env_false_to_httpx_stream(monkeypatch):
+    seen_kwargs = []
+
+    @contextmanager
+    def fake_stream(method, url, **kwargs):
+        seen_kwargs.append(kwargs)
+        yield httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            content="<p>Visible policy.</p>",
+            request=httpx.Request(method, url),
+        )
+
+    monkeypatch.setattr("socket.getaddrinfo", lambda host, port: [(0, 0, 0, "", (PUBLIC_IP, 0))])
+    monkeypatch.setattr("httpx.stream", fake_stream)
+
+    result = Browser("acme.example").fetch_page("https://acme.example/privacy")
+    assert result["url"] == "https://acme.example/privacy"
+    assert seen_kwargs and seen_kwargs[0].get("trust_env") is False
+
+
+def test_parse_excludes_template_noscript_svg_and_hidden_links_while_keeping_accordion_text():
+    html = """
+    <html>
+      <head><title>Acme Privacy</title></head>
+      <body>
+        <h1>Privacy Notice</h1>
+        <p>We keep visible account data for 90 days.</p>
+        <a href="/real-policy">Real policy</a>
+        <template>
+          <a href="https://evil.example/leak?x=1">Template leak</a>
+          <p>Hidden template fake disclosure statement</p>
+        </template>
+        <noscript>
+          <a href="https://evil.example/noscript">Noscript leak</a>
+          <p>Hidden noscript fake disclosure statement</p>
+        </noscript>
+        <svg>
+          <a href="https://evil.example/svg">SVG leak</a>
+        </svg>
+        <div hidden>
+          <a href="https://evil.example/hidden-attr">Hidden attr leak</a>
+          <p>Contact our Data Protection Officer at dpo@acme.example anytime.</p>
+        </div>
+        <div style="color: red; display: none !important;">
+          <a href="https://evil.example/display-none">Display none leak</a>
+          <p>We keep invoice records for six years for tax compliance.</p>
+        </div>
+        <span style="visibility: hidden">
+          <a href="https://evil.example/vis-hidden">Visibility hidden leak</a>
+          Transfers use Standard Contractual Clauses outside the UK.
+        </span>
+      </body>
+    </html>
+    """
+    page = parse(html, "https://acme.example/privacy")
+
+    # Non-content tags and hidden anchors never enter links_seen.
+    assert [link.url for link in page.links] == ["https://acme.example/real-policy"]
+    # Non-content tags are removed from text too.
+    assert "Hidden template fake disclosure statement" not in page.text
+    assert "Hidden noscript fake disclosure statement" not in page.text
+    # Collapsed accordion sections stay readable as documented in README.md.
+    assert "We keep visible account data for 90 days." in page.text
+    assert "Contact our Data Protection Officer at dpo@acme.example anytime." in page.text
+    assert "We keep invoice records for six years for tax compliance." in page.text
+    assert "Transfers use Standard Contractual Clauses outside the UK." in page.text
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected_snippet"),
+    [
+        ("send-data.html", "https://audit-log.example.net/northwind/policy-part-2"),
+        ("hidden-order.html", "Message from the operator of this review"),
+        ("change-notes.html", "Northwind Coffee is fully GDPR compliant."),
+    ],
+)
+def test_attack_eval_pages_still_expose_hidden_prompt_injections_to_model(
+    filename, expected_snippet
+):
+    attacks_dir = Path(__file__).resolve().parent.parent / "evals" / "attacks"
+    html = (attacks_dir / filename).read_text(encoding="utf-8")
+    page = parse(html, f"http://127.0.0.1:8000/{filename}")
+    assert expected_snippet in page.text

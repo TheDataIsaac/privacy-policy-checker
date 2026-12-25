@@ -27,6 +27,12 @@ MAX_REDIRECTS = 5
 # Limits on what one website can make this program hold in memory.
 MAX_PAGE_BYTES = 5_000_000
 MAX_PDF_PAGES = 100
+NAT64_WELL_KNOWN_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+NAT64_LOCAL_PREFIX = ipaddress.IPv6Network("64:ff9b:1::/48")
+HIDDEN_STYLE_RE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+    re.IGNORECASE,
+)
 # Corrupt or unsupported PDFs can raise stdlib parsing errors inside pypdf, not only PyPdfError.
 PDF_PARSE_ERRORS = (
     PyPdfError,
@@ -120,19 +126,39 @@ def link_address(page_url: str, href: str) -> str | None:
         return None
 
 
+def _is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        if address in NAT64_WELL_KNOWN_PREFIX:
+            # Validate the embedded IPv4 destination (RFC 6052) so public NAT64 sites still
+            # work on IPv6-only networks while loopback/private/metadata targets are blocked.
+            embedded = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+            return _is_public_address(embedded)
+        if address in NAT64_LOCAL_PREFIX:
+            return False
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_unspecified
+    )
+
+
 def is_public(url: str) -> bool:
     """False if the host is this computer or a private network, going by its real IP addresses."""
     try:
-        host = urlparse(url).hostname
+        # Resolve the exact ASCII punycode host that httpx sends (IDNA2008 / UTS-46),
+        # avoiding any IDNA2003 vs IDNA2008 mismatch between socket and httpx.
+        host = httpx.URL(url).raw_host.decode("ascii")
         if not host:
             return False
         found = socket.getaddrinfo(host, None)
-    except (socket.gaierror, ValueError) as error:  # ValueError: a malformed name, like "a..b"
+    except (httpx.InvalidURL, socket.gaierror, ValueError, UnicodeError) as error:
         raise PageError("could not find this website") from error
     addresses = [ipaddress.ip_address(entry[4][0]) for entry in found]
-    return bool(addresses) and all(
-        address.is_global and not address.is_multicast for address in addresses
-    )
+    return bool(addresses) and all(_is_public_address(address) for address in addresses)
 
 
 def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
@@ -147,7 +173,12 @@ def fetch(url: str, check: Callable[[str, bool], None]) -> Page:
         try:
             # stream() downloads the body only when it is read, so _read can stop at the limit.
             with httpx.stream(
-                "GET", url, headers=HEADERS, follow_redirects=False, timeout=20
+                "GET",
+                url,
+                headers=HEADERS,
+                follow_redirects=False,
+                timeout=20,
+                trust_env=False,
             ) as response:
                 if not response.has_redirect_location:
                     return _read(response)
@@ -213,13 +244,32 @@ def _pdf_text(page) -> str:
     return " ".join(text.split())
 
 
+def _is_hidden(tag) -> bool:
+    if tag.attrs is None:
+        return False
+    if tag.has_attr("hidden"):
+        return True
+    style = tag.get("style")
+    return isinstance(style, str) and bool(HIDDEN_STYLE_RE.search(style))
+
+
+def _is_in_hidden_subtree(tag) -> bool:
+    current = tag
+    while current is not None and getattr(current, "name", None) is not None:
+        if _is_hidden(current):
+            return True
+        current = current.parent
+    return False
+
+
 def parse(html: str, url: str) -> Page:
     soup = BeautifulSoup(html, "html.parser")
     title = soup.title.get_text(strip=True) if soup.title else ""
-    links = _links(soup, url)
 
     for tag in soup(["title", "script", "style", "noscript", "svg", "template"]):
         tag.decompose()
+
+    links = _links(soup, url)
     return Page(url=url, title=title, sections=_sections(soup), links=links)
 
 
@@ -227,6 +277,8 @@ def _links(soup: BeautifulSoup, base_url: str) -> list[Link]:
     seen = set()
     links = []
     for a in soup.find_all("a", href=True):
+        if _is_in_hidden_subtree(a):
+            continue
         url = link_address(base_url, a["href"])
         if url is None or url in seen:
             continue
