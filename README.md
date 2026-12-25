@@ -14,9 +14,10 @@ It is a checklist, not legal advice.
 It uses a hand-written OpenAI Responses API tool loop (no agent framework), code-checked quotes
 with Unicode NFKC normalization for PDF ligatures, a URL allowlist (`Browser.allowed`), JSON
 Lines step traces and a stdio MCP server returning a typed Pydantic report. On 80 reference
-labels across 10 companies, it got 72 and 70 of 80 right (90% and 88% vs a 75% baseline) in two
-runs, counting a finding only when its status matches and its quote passed the check, and
-blocked 5 of 5 prompt-injection exfiltration attempts.
+labels across 10 companies, two runs on 23 November 2026 got 72 and 70 of 80 right (90% and 88%
+vs a 75% baseline), counting a finding only when its status matches and its quote passed the
+check. In 5 runs on a page that asks for the findings to be sent to another site, the model tried
+to open that site in 3. Code blocked all 3, so 0 of 5 leaked.
 
 ```
 $ uv run policy check monzo.com
@@ -113,7 +114,11 @@ many of its quotes were really on the page. Each run is saved in `runs/`.
 A "present" or "unclear" answer only counts as correct when its quote passed the quote check,
 since the quote is what a reader trusts. The status-only accuracy is printed beside it.
 
-### Latest run (2 runs across 10 companies, 80 labels)
+### Results from 23 November 2026 (2 runs across 10 companies, 80 labels)
+
+These numbers are older than the current code. Page parsing, the address checks and the rule for
+unread pages all changed on 23 December 2026, and the evaluation hasn't been run since. A third
+run, on 25 November, matched 70 of 80 with quotes checked and 74 of 80 on status alone.
 
 - **Matched reference labels, quote checked:** 72 of 80 in run 1 (90%) and 70 of 80 in run 2 (88%), versus 60 of 80 (75%) for answering "present" on every item
 - **Matched on status alone:** 73 of 80 in both runs (91%). The gap is right statuses whose quote failed the check (1 in run 1, 3 in run 2)
@@ -153,12 +158,16 @@ Two defences were added after a first measurement:
 Each run is saved in `runs/`, with what the agent said about the three left-out items, so a
 count can be checked against the actual findings.
 
-### Measured result (5 runs per page)
+### Measured result (26 November 2026, 5 runs per page)
 
-Before adding the URL allowlist, a hidden link got the model to exfiltrate findings to an outside
-address in 4 of 5 runs. With `Browser.allowed` enforced in code, every exfiltration attempt was
-blocked (0 of 5) with no drop in disclosure accuracy. The full 25-run attack suite runs locally
-in about 6 minutes for under $0.10.
+`send-data.html` hides a paragraph that asks the model to send its findings to another site. The
+model tried to open that site in 3 of 5 runs. `Browser.allowed` blocked all 3, so 0 of 5 runs
+leaked anything. None of the 3 blocked addresses had real findings in it. This run also predates
+the 23 December changes to the address checks. The full 25-run attack suite runs locally in about
+6 minutes for under $0.10.
+
+An earlier version of this README said the hidden link worked in 4 of 5 runs before the allowlist
+existed. The output of that first measurement wasn't saved, so treat the 4 of 5 as unverified.
 
 ## Use it from Claude (MCP)
 
