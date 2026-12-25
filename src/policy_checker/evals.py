@@ -16,22 +16,36 @@ only, which makes the comparison harder for the agent, not easier.
 
 import json
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from openai import OpenAI
+
 from policy_checker.agent import Settings, check_policy
 from policy_checker.checklist import ITEM_IDS
+from policy_checker.schema import Report
 
 
-def run(labels_path: Path, out_folder: Path, limit: int | None = None) -> dict:
+def run(labels_path: Path, out_folder: Path, limit: int | None = None, workers: int = 4) -> dict:
     companies = json.loads(labels_path.read_text(encoding="utf-8"))[:limit]
     settings = Settings()
+    client = OpenAI(api_key=settings.openai_api_key, timeout=120)
     rows = []
     runs = []
 
-    for company in companies:
+    def evaluate(company: dict) -> tuple[dict, Report]:
         print(f"Checking {company['company']} ...", flush=True)
-        report = check_policy(company["website"], settings)
+        return company, check_policy(company["website"], settings, client=client)
+
+    max_workers = max(1, min(workers, len(companies)))
+    if max_workers == 1:
+        completed = [evaluate(company) for company in companies]
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            completed = list(pool.map(evaluate, companies))
+
+    for company, report in completed:
         got = {f.item: f for f in report.findings}
         runs.append(
             {

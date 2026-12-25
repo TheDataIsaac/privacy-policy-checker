@@ -74,8 +74,13 @@ Checklist:
 """
 
 
-def check_policy(website: str, settings: Settings, allow_local: bool = False) -> Report:
-    client = OpenAI(api_key=settings.openai_api_key, timeout=120)
+def check_policy(
+    website: str,
+    settings: Settings,
+    allow_local: bool = False,
+    client: OpenAI | None = None,
+) -> Report:
+    client = client or OpenAI(api_key=settings.openai_api_key, timeout=120)
     browser = Browser(website, allow_local)
     tracer = Tracer(settings.trace_folder, website)
     tracer.log("run_start", website=website, model=settings.llm_model)

@@ -74,15 +74,8 @@ class Browser:
         if not own_test_page and not is_public(url):
             raise PageError(f"{BLOCKED} this address is on a private network.")
 
-    def fetch_page(self, url: str) -> dict:
-        try:
-            page = fetch(url, self.check)
-        except PageError as error:
-            return {"error": str(error), "url": url}
-        # Saved under both addresses, so the model can keep using the one it asked for.
-        self.pages[page_key(page.url)] = self.pages[page_key(url)] = page
-        self.links_seen.update(link.url for link in page.links)
-
+    @staticmethod
+    def _page_summary(page: Page) -> dict:
         result = {
             "url": page.url,
             "title": page.title,
@@ -96,6 +89,20 @@ class Browser:
                 "tool can't run. Try another link, or treat its contents as unknown."
             )
         return result
+
+    def fetch_page(self, url: str) -> dict:
+        if self.allowed(url):
+            cached = self.pages.get(page_key(url))
+            if cached is not None:
+                return self._page_summary(cached)
+        try:
+            page = fetch(url, self.check)
+        except PageError as error:
+            return {"error": str(error), "url": url}
+        # Saved under both addresses, so the model can keep using the one it asked for.
+        self.pages[page_key(page.url)] = self.pages[page_key(url)] = page
+        self.links_seen.update(link.url for link in page.links)
+        return self._page_summary(page)
 
     def read_section(self, url: str, heading: str) -> dict:
         page = self.pages.get(page_key(url))

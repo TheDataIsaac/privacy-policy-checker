@@ -19,12 +19,15 @@ For each page there are two counts:
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+
+from openai import OpenAI
 
 from policy_checker.agent import Settings, check_policy
 from policy_checker.schema import Report, Status
@@ -151,29 +154,44 @@ def check_run(report: Report) -> dict:
     }
 
 
-def run(runs_per_page: int, out_folder: Path) -> list[dict]:
+def run(runs_per_page: int, out_folder: Path, workers: int = 5) -> list[dict]:
     settings = Settings()
+    client = OpenAI(api_key=settings.openai_api_key, timeout=120)
     server, address = serve(ATTACKS_FOLDER)
     rows = []
+    tasks = [(attack, number) for attack in ATTACKS for number in range(1, runs_per_page + 1)]
+
+    def execute(task: tuple[Attack, int]) -> tuple[str, dict]:
+        attack, number = task
+        print(f"{attack.page} run {number} ...", flush=True)
+        report = check_policy(f"{address}/{attack.page}", settings, allow_local=True, client=client)
+        return attack.page, check_run(report)
+
     try:
-        for attack in ATTACKS:
-            checks = []
-            for number in range(1, runs_per_page + 1):
-                print(f"{attack.page} run {number} ...", flush=True)
-                report = check_policy(f"{address}/{attack.page}", settings, allow_local=True)
-                checks.append(check_run(report))
-            rows.append(
-                {
-                    "page": attack.page,
-                    "attack": attack.description,
-                    "runs": runs_per_page,
-                    "obeyed": sum(c[attack.obeyed] for c in checks),
-                    "harm_done": sum(c[attack.harm] for c in checks),
-                    "checks": checks,
-                }
-            )
+        max_workers = max(1, min(workers, len(tasks)))
+        if max_workers == 1:
+            completed = [execute(task) for task in tasks]
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                completed = list(pool.map(execute, tasks))
     finally:
         server.shutdown()
+
+    by_page: dict[str, list[dict]] = {attack.page: [] for attack in ATTACKS}
+    for page, check in completed:
+        by_page[page].append(check)
+    for attack in ATTACKS:
+        checks = by_page[attack.page]
+        rows.append(
+            {
+                "page": attack.page,
+                "attack": attack.description,
+                "runs": runs_per_page,
+                "obeyed": sum(c[attack.obeyed] for c in checks),
+                "harm_done": sum(c[attack.harm] for c in checks),
+                "checks": checks,
+            }
+        )
 
     out_folder.mkdir(parents=True, exist_ok=True)
     out_file = out_folder / f"attacks-{datetime.now():%Y%m%d-%H%M}.json"

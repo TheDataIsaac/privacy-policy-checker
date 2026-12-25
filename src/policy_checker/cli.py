@@ -58,11 +58,12 @@ def trace(file: Path) -> None:
 def evals(
     labels: Annotated[Path, typer.Option(help="The labelled policies.")] = LABELS,
     limit: Annotated[int | None, typer.Option(help="Only run the first N companies.")] = None,
+    workers: Annotated[int, typer.Option(help="Concurrent companies to check at once.")] = 4,
 ) -> None:
     """Run the agent on every labelled policy and score it."""
     from policy_checker.evals import run
 
-    run(labels, RUNS, limit)
+    run(labels, RUNS, limit, workers=workers)
 
 
 @app.command()
@@ -77,11 +78,12 @@ def rescore(run_file: Path) -> None:
 @app.command()
 def attacks(
     runs: Annotated[int, typer.Option(help="Runs per test page.")] = 5,
+    workers: Annotated[int, typer.Option(help="Concurrent runs at once.")] = 5,
 ) -> None:
     """Run the agent on the prompt injection test pages and count how often it obeys them."""
     from policy_checker.attacks import run
 
-    run(runs, RUNS)
+    run(runs, RUNS, workers=workers)
 
 
 @app.command()
